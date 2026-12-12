@@ -1,6 +1,6 @@
 # TME TALK
 
-TREASURE 粉丝自制的匿名聊天室（非官方）。开放聊天 / 1V1 随机 / 三人小房间，支持简中、繁中、English、日本語、한국어。
+TREASURE 粉丝自制的匿名聊天室（非官方）。1V1 随机 / 三人小房间（随机匹配，随时可以退出），支持简中、繁中、English、日本語、한국어。
 
 本地运行：`python3 server.py`，然后打开 http://localhost:8000
 

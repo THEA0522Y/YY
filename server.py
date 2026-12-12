@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """TME TALK — TREASURE 粉丝聊天室（无需登录，零依赖）
 
-模式：
-  open  开放聊天：按房间（全球 / 中文 / 한국어 / 日本語 / English）所有人一起聊
+模式（都是随机匹配，随时可以退出）：
   duo   1V1 随机匹配
   trio  最多 3 人的随机小房间（2 人即开聊，第 3 人随时可加入）
 
@@ -30,18 +29,14 @@ PROXY_HOPS = max(1, int(os.environ.get("PROXY_HOPS", "1")))   # 没有 CF-Connec
 GEO_LOOKUP = os.environ.get("GEO_LOOKUP", "1") != "0"
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
-OPEN_ROOMS = ["global", "zh", "ko", "ja", "en"]
 MEMBERS = ["hyunsuk", "jihoon", "yoshi", "junkyu", "jaehyuk", "asahi",
            "doyoung", "haruto", "jeongwoo", "junghwan", "ot10"]
-HISTORY_SIZE = 60          # 开放房间只在内存里保留最近 60 条，重启即清空；私聊房间不留记录
 MAX_TEXT = 300
 MIN_INTERVAL = 1.0         # 同一 IP 两条消息最短间隔（秒）
 TRIO_MAX = 3
 
 lock = threading.Lock()
 clients = {}                                   # cid -> Client（所有在线连接）
-open_rooms = {r: set() for r in OPEN_ROOMS}    # room -> set[Client]
-history = {r: [] for r in OPEN_ROOMS}
 duo_waiting = []                               # [Client]
 trio_rooms = {}                                # rid -> set[Client]
 last_sent = {}                                 # ip -> timestamp
@@ -99,7 +94,7 @@ class Client:
         self.region = region
         self.bias = bias
         self.mode = mode
-        self.room = None                       # open: 房间名；duo/trio: 房间 id
+        self.room = None                       # 房间 id
         self.peers = None                      # duo/trio: 同房间成员 set
         self.q = queue.Queue(maxsize=500)
 
@@ -119,8 +114,7 @@ def send_all(targets, event, data):
 
 
 def stats():
-    return {"open": {r: len(s) for r, s in open_rooms.items()},
-            "duo": len(duo_waiting),
+    return {"duo": len(duo_waiting),
             "trio": sum(len(s) for s in trio_rooms.values()),
             "trioWaiting": sum(1 for s in trio_rooms.values() if len(s) < TRIO_MAX)}
 
@@ -129,14 +123,8 @@ def push_stats():
     send_all(clients.values(), "stats", stats())
 
 
-def join(c: Client, room):
+def join(c: Client):
     """在锁内调用：把连接放进对应房间 / 匹配队列。"""
-    if c.mode == "open":
-        c.room = room
-        open_rooms[room].add(c)
-        c.send("hello", {"pid": c.pid, "me": c.public(), "history": history[room]})
-        return
-
     c.send("hello", {"pid": c.pid, "me": c.public()})
     if c.mode == "duo":
         if duo_waiting:
@@ -178,9 +166,7 @@ def join(c: Client, room):
 def leave(c: Client):
     """在锁内调用：连接断开时清理。"""
     clients.pop(c.cid, None)
-    if c.mode == "open":
-        open_rooms[c.room].discard(c)
-    elif c.mode == "duo":
+    if c.mode == "duo":
         if c in duo_waiting:
             duo_waiting.remove(c)
         if c.peers:
@@ -265,9 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             c = clients.get(str(data.get("cid", "")))
             if not c or c.ip != ip or not text:
                 return self.send_json(400, {"error": "bad request"})
-            if c.mode == "open":
-                targets = open_rooms[c.room]
-            elif c.peers and len(c.peers) >= 2:
+            if c.peers and len(c.peers) >= 2:
                 targets = c.peers
             else:
                 return self.send_json(409, {"error": "no partner"})
@@ -277,18 +261,13 @@ class Handler(BaseHTTPRequestHandler):
             if len(last_sent) > 50000:
                 last_sent.clear()
             msg = dict(c.public(), id=uuid.uuid4().hex[:12], text=text, ts=int(now * 1000))
-            if c.mode == "open":
-                history[c.room].append(msg)
-                del history[c.room][:-HISTORY_SIZE]
             send_all(targets, "msg", msg)
         self.send_json(200, {"ok": True})
 
     def stream(self, qs):
-        mode = (qs.get("mode") or ["open"])[0]
-        room = (qs.get("room") or [""])[0]
+        mode = (qs.get("mode") or [""])[0]
         bias = (qs.get("bias") or [""])[0]
-        if mode not in ("open", "duo", "trio") or bias not in MEMBERS \
-                or (mode == "open" and room not in OPEN_ROOMS):
+        if mode not in ("duo", "trio") or bias not in MEMBERS:
             return self.send_json(400, {"error": "bad request"})
 
         ip = self.client_ip()
@@ -304,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             clients[c.cid] = c
             c.send("auth", {"cid": c.cid})
-            join(c, room)
+            join(c)
             push_stats()
         try:
             while True:
