@@ -21,7 +21,9 @@
   .lang select{border:none;background:none;font:inherit;outline:none;cursor:pointer}
   #chat:not(.hidden) ~ .lang{display:none}
 
-  .screen{min-height:100%;display:flex;align-items:center;justify-content:center;padding:56px 16px 24px}
+  .screen{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:56px 16px 24px}
+  .credit{margin-top:18px;font-size:12px;color:#9aa4b2;text-align:center}
+  .credit b{color:var(--blue);font-weight:600}
   .card{width:100%;max-width:440px;background:var(--card);border-radius:22px;padding:28px 24px;box-shadow:0 8px 30px rgba(30,60,110,.08)}
   .eyebrow{font-size:12px;font-weight:600;color:var(--blue)}
   h1{font-size:24px;line-height:1.3;margin:6px 0 8px;white-space:pre-line}
@@ -102,6 +104,7 @@
     <div id="q-opts"></div>
     <div class="hint" id="q-hint"></div>
   </div>
+  <p class="credit" data-credit></p>
 </section>
 
 <section id="home" class="screen hidden">
@@ -119,6 +122,7 @@
     <button class="primary" id="start" data-t="start" disabled></button>
     <p class="note" data-t="note"></p>
   </div>
+  <p class="credit" data-credit></p>
 </section>
 
 <section id="chat" class="hidden">
@@ -162,6 +166,7 @@ const I18N = {
     searching:"正在寻找 TME…", searchingTrio:"正在等其他 TME 加入…",
     matched:"已连上！打个招呼吧 👋", joined:"{who} 加入了", left:"{who} 离开了",
     ended:"对方离开了聊天", disconnected:"连接断开了", next:"换一个", again:"重新匹配",
+    credit:"作者：来自中国的 TME · {name}",
     ph:"说点什么…", phWait:"等人进来就能聊天啦", send:"发送", slow:"发太快啦，歇一秒～", fail:"发送失败",
     CN:"中国大陆", HK:"香港", MO:"澳门", TW:"台湾", LOCAL:"本机", XX:"未知地区",
   },
@@ -178,6 +183,7 @@ const I18N = {
     searching:"正在尋找 TME…", searchingTrio:"正在等其他 TME 加入…",
     matched:"已連上！打個招呼吧 👋", joined:"{who} 加入了", left:"{who} 離開了",
     ended:"對方離開了聊天", disconnected:"連線中斷了", next:"換一個", again:"重新配對",
+    credit:"作者：來自中國的 TME · {name}",
     ph:"說點什麼…", phWait:"等人進來就能聊天囉", send:"傳送", slow:"太快了，休息一秒～", fail:"傳送失敗",
     CN:"中國大陸", HK:"香港", MO:"澳門", TW:"台灣", LOCAL:"本機", XX:"未知地區",
   },
@@ -194,6 +200,7 @@ const I18N = {
     searching:"Looking for a TME…", searchingTrio:"Waiting for other TMEs to join…",
     matched:"Connected! Say hi 👋", joined:"{who} joined", left:"{who} left",
     ended:"Your partner left the chat", disconnected:"Disconnected", next:"Next", again:"Match again",
+    credit:"Made by {name}, a TME from China",
     ph:"Say something…", phWait:"You can chat once someone joins", send:"Send", slow:"Too fast — wait a second", fail:"Failed to send",
     CN:"Mainland China", HK:"Hong Kong", MO:"Macau", TW:"Taiwan", LOCAL:"Local", XX:"Unknown",
   },
@@ -210,6 +217,7 @@ const I18N = {
     searching:"TME を探しています…", searchingTrio:"ほかの TME の参加を待っています…",
     matched:"つながりました！あいさつしよう 👋", joined:"{who} が参加しました", left:"{who} が退出しました",
     ended:"相手が退出しました", disconnected:"接続が切れました", next:"次へ", again:"もう一度マッチ",
+    credit:"作者：中国の TME · {name}",
     ph:"メッセージを入力…", phWait:"誰かが来たら話せます", send:"送信", slow:"速すぎます。少し待ってね", fail:"送信できませんでした",
     CN:"中国本土", HK:"香港", MO:"マカオ", TW:"台湾", LOCAL:"ローカル", XX:"不明",
   },
@@ -226,6 +234,7 @@ const I18N = {
     searching:"TME를 찾는 중…", searchingTrio:"다른 TME를 기다리는 중…",
     matched:"연결됐어요! 인사해 보세요 👋", joined:"{who} 님이 들어왔어요", left:"{who} 님이 나갔어요",
     ended:"상대방이 채팅을 나갔어요", disconnected:"연결이 끊겼어요", next:"다음", again:"다시 매칭",
+    credit:"제작: 중국의 TME · {name}",
     ph:"메시지 입력…", phWait:"누군가 들어오면 대화할 수 있어요", send:"전송", slow:"너무 빨라요, 잠깐만요", fail:"전송 실패",
     CN:"중국 본토", HK:"홍콩", MO:"마카오", TW:"대만", LOCAL:"로컬", XX:"알 수 없음",
   },
@@ -470,6 +479,10 @@ function applyLang(){
   document.documentElement.lang = HTML_LANG[LANG];
   $("#lang").value = LANG;
   document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
+  document.querySelectorAll("[data-credit]").forEach(e => {
+    const [before, after] = t("credit").split("{name}");
+    e.replaceChildren(before, el("b", "", "Thea"), after);
+  });
   if (state.screen === "quiz" && currentQ) renderQuiz();
   if (state.screen === "home") renderHome();
   if (state.screen === "chat") renderChat();
