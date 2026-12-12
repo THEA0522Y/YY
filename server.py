@@ -33,6 +33,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 PORT = int(os.environ.get("PORT", "8000"))
+STARTED = time.time()
 TRUST_PROXY = os.environ.get("TRUST_PROXY") == "1"
 PROXY_HOPS = max(1, int(os.environ.get("PROXY_HOPS", "1")))   # 没有 CF-Connecting-IP 时，从 X-Forwarded-For 右边数第几项是真实 IP
 GEO_LOOKUP = os.environ.get("GEO_LOOKUP", "1") != "0"
@@ -45,11 +46,12 @@ MEMBERS = ["hyunsuk", "jihoon", "yoshi", "junkyu", "jaehyuk", "asahi",
 MAX_TEXT = 300
 MIN_INTERVAL = 1.0         # 同一 IP 两条消息最短间隔（秒）
 TRIO_MAX = 3
-GRACE = 120                # 断线后保留座位多少秒（手机锁屏、切 App、梯子换节点都能接回原来的房间）
+GRACE = 300                # 断线后保留座位 5 分钟（手机锁屏、切去回个微信、梯子换节点都能接回原来的房间）
 AWAY_AFTER = 8             # 断线超过几秒才告诉对方「TA 网络不稳」（一两秒的抖动不打扰对方）
 
 lock = threading.Lock()
 cond = threading.Condition(lock)               # 有新消息时叫醒正在等消息的连接
+counters = collections.Counter()               # 连接情况统计（只有数字，不记录任何人的信息），在 /api/health 里看
 clients = {}                                   # cid -> Client（所有在线连接）
 duo_waiting = []                               # [Client]
 trio_rooms = {}                                # rid -> set[Client]
@@ -300,6 +302,7 @@ class Client:
         self.away = False                      # 已经告诉对方「网络不稳」了
         self.gone = False
         self.mids = collections.deque(maxlen=60)   # 最近发过的消息编号，重试时不重复发
+        self.polling = False
 
     def public(self):
         return {"pid": self.pid, "bias": self.bias, "region": self.region}   # 不再把 IP 发给任何人
@@ -404,6 +407,7 @@ def reaper():
                     continue
                 idle = now - c.last_seen
                 if idle > GRACE:
+                    counters["seat_timeout"] += 1
                     c.gone = True
                     leave(c)
                     changed = True
@@ -530,7 +534,15 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/health":
             with lock:
                 storage = "upstash" if USE_REDIS and redis_ok else ("memory" if USE_REDIS else "file")
-                return self.send_json(200, {"ok": True, "storage": storage, "ready": ready, "notes": len(notes)})
+                live = [c for c in clients.values() if not c.gone]
+                chat = {"online": len(live),
+                        "connected": sum(1 for c in live if c.streams > 0),
+                        "reconnecting": sum(1 for c in live if c.streams == 0),
+                        "polling": sum(1 for c in live if c.polling),
+                        "since_start": dict(counters),
+                        "uptime_min": int((time.time() - STARTED) / 60)}
+                return self.send_json(200, {"ok": True, "storage": storage, "ready": ready,
+                                            "notes": len(notes), "chat": chat})
         self.send_json(404, {"error": "not found"})
 
     def read_json(self, limit):
@@ -679,6 +691,8 @@ class Handler(BaseHTTPRequestHandler):
         if mode not in ("duo", "trio") or bias not in MEMBERS:
             return self.send_json(400, {"error": "bad request"})
         c = self.new_client(mode, bias)
+        with lock:
+            counters["poll_join"] += 1
         self.send_json(200, {"cid": c.cid})
 
     def poll(self, qs):
@@ -691,7 +705,11 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             c = clients.get(cid)
             if not c or c.gone:
+                counters["poll_expired"] += 1
                 return self.send_json(200, {"expired": True})
+            if not c.polling:
+                c.polling = True
+                counters["switched_to_poll"] += 1
             c.streams += 1
             mark_seen(c)
         try:
@@ -734,6 +752,8 @@ class Handler(BaseHTTPRequestHandler):
                 c = clients.get(resume)
                 if c and (c.gone or c.mode != mode):
                     c = None
+            with lock:
+                counters["resume_ok" if c else "resume_expired"] += 1
             if not c:   # 座位已经没了（断线太久 / 服务器重启过）
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -775,7 +795,8 @@ class Handler(BaseHTTPRequestHandler):
                 out = [f"id: {n}\nevent: {e}\ndata: {d}\n\n" for n, e, d in ev]
                 if st:
                     out.append(f"event: stats\ndata: {st}\n\n")
-                self.wfile.write(("".join(out) or ": ping\n\n").encode())   # 没消息就发心跳
+                # 没消息就发心跳。用真正的事件（不是注释），网页才收得到，才能发现「连接悄悄断了」
+                self.wfile.write(("".join(out) or "event: ping\ndata: {}\n\n").encode())
                 self.wfile.flush()
                 if ev:
                     cursor = ev[-1][0]

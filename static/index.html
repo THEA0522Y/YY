@@ -467,7 +467,7 @@ const state = {
   stats: {duo:0, trio:0, trioWaiting:0},
   screen: null,
   es: null, cid: null, pid: null, me: null,
-  reconnecting: false, retry: 0, retryTimer: null, lastSeq: 0, transport: "sse", sseFails: 0, offlineSince: 0, session: 0,
+  reconnecting: false, retry: 0, retryTimer: null, lastSeq: 0, transport: "sse", sseFails: 0, offlineSince: 0, session: 0, lastBeat: 0, pollCtl: null, kicked: false,
   status: "idle",          // waiting | chatting | ended | disconnected
   members: [], items: [],
 };
@@ -548,7 +548,7 @@ function connect(){
 
 // ---- 收消息 ----
 // 服务器给每条消息编了号（seq），断线重连时告诉服务器「我收到第几条了」，从下一条接着补，不丢也不重复。
-const GRACE_MS = 115000;      // 服务器帮我们保留座位 2 分钟，这之内一直尝试接回去
+const GRACE_MS = 600000;      // 服务器保留座位 5 分钟；网页这边多试一会儿，座位还在不在以服务器说的为准
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const HANDLERS = {
   auth: d => { state.cid = d.cid; },
@@ -573,8 +573,10 @@ const HANDLERS = {
     renderChat(m.pid === state.pid);
   },
   stats: d => { state.stats = d; renderHeader(); },
+  ping: () => {},
 };
 function online(){   // 收到服务器的任何回应，说明连接是好的
+  state.lastBeat = Date.now();
   state.offlineSince = 0; state.retry = 0;
   if (state.reconnecting){ state.reconnecting = false; renderChat(); }
 }
@@ -592,9 +594,11 @@ function openStream(){
   state.es = es;
   Object.keys(HANDLERS).forEach(name => es.addEventListener(name, e => {
     if (state.es !== es) return;
-    handle(name, JSON.parse(e.data || "{}"), name === "stats" ? 0 : (Number(e.lastEventId) || 0));
+    const noSeq = name === "stats" || name === "ping";
+    handle(name, JSON.parse(e.data || "{}"), noSeq ? 0 : (Number(e.lastEventId) || 0));
   }));
   es.onopen = () => { if (state.es === es) online(); };
+  state.lastBeat = Date.now();
   es.onerror = () => {
     if (state.es !== es) return;
     es.close(); state.es = null;
@@ -635,6 +639,7 @@ async function startPolling(){
   while (state.session === session && state.screen === "chat" && ["waiting","chatting"].includes(state.status)){
     try {
       const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 30000);
+      state.pollCtl = ctl;
       const r = await fetch(`/api/poll?cid=${state.cid}&after=${state.lastSeq}`, {signal: ctl.signal, cache: "no-store"});
       const d = await r.json(); clearTimeout(timer);
       if (state.session !== session) return;
@@ -644,6 +649,7 @@ async function startPolling(){
       if (d.stats) handle("stats", d.stats, 0);
     } catch {
       if (state.session !== session) return;
+      if (state.kicked){ state.kicked = false; continue; }   // 切回页面时主动重来，马上再问一次
       if (!state.offlineSince) state.offlineSince = Date.now();
       if (Date.now() - state.offlineSince > GRACE_MS) return gaveUp();
       if (!state.reconnecting){ state.reconnecting = true; renderChat(); }
@@ -662,13 +668,34 @@ function gaveUp(){
   if (state.status === "disconnected" || state.status === "ended") return renderChat();
   state.status = "disconnected"; state.items.push({sys:"disconnected"}); renderChat();
 }
-// 手机切回这个页面、或者网络恢复时，马上接回去
+// 手机切回这个页面、网络恢复时：不管连接看起来好不好，都重新接一次。
+// （手机切到后台时系统会把连接掐掉，但网页往往不知道，看起来还连着，其实已经收不到消息了）
 function reconnectNow(){
-  if (state.screen !== "chat" || !state.reconnecting) return;
-  if (state.transport === "sse" && !state.es){ clearTimeout(state.retryTimer); openStream(); }
+  if (state.screen !== "chat" || !state.cid || !["waiting","chatting"].includes(state.status)) return;
+  if (state.transport === "sse"){
+    clearTimeout(state.retryTimer);
+    if (state.es){ state.es.close(); state.es = null; }
+    openStream();
+  } else if (state.pollCtl){
+    state.kicked = true; state.pollCtl.abort();
+  }
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) reconnectNow(); });
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden){ hiddenAt = Date.now(); return; }
+  if (Date.now() - hiddenAt > 1500 || state.reconnecting) reconnectNow();
+});
+window.addEventListener("pageshow", e => { if (e.persisted) reconnectNow(); });
 window.addEventListener("online", reconnectNow);
+// 看门狗：服务器每 5 秒发一次心跳。20 秒什么都没收到，说明连接悄悄断了，马上重连
+setInterval(() => {
+  if (state.screen !== "chat" || document.hidden || state.transport !== "sse" || !state.es) return;
+  if (!["waiting","chatting"].includes(state.status)) return;
+  if (Date.now() - (state.lastBeat || 0) > 20000){
+    state.es.close(); state.es = null; state.sseFails++;
+    if (state.sseFails >= (state.cid ? 3 : 2)) startPolling(); else scheduleReconnect();
+  }
+}, 5000);
 function disconnect(){
   stopTransport();
   state.reconnecting = false; state.retry = 0;
