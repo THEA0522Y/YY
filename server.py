@@ -46,7 +46,8 @@ MEMBERS = ["hyunsuk", "jihoon", "yoshi", "junkyu", "jaehyuk", "asahi",
 MAX_TEXT = 300
 MIN_INTERVAL = 1.0         # 同一 IP 两条消息最短间隔（秒）
 TRIO_MAX = 3
-GRACE = 300                # 断线后保留座位 5 分钟（手机锁屏、切去回个微信、梯子换节点都能接回原来的房间）
+GRACE_DUO = 150            # 1V1 聊天中掉线，座位保留 2.5 分钟（切去回个微信、梯子换节点都能接回来）
+GRACE_TRIO = 90            # 三人房聊天中掉线保留 1.5 分钟（房间里其他人还能继续聊，不用让空位占太久）
 WAIT_GRACE = 20            # 还没开始聊（在等匹配）的人，掉线 20 秒就移出队列，免得别人被配给不在线的人
 AWAY_AFTER = 8             # 断线超过几秒才告诉对方「TA 网络不稳」（一两秒的抖动不打扰对方）
 
@@ -419,7 +420,8 @@ def reaper():
                 if c.gone or c.streams > 0:
                     continue
                 idle = now - c.last_seen
-                if idle > (GRACE if in_conversation(c) else WAIT_GRACE):
+                limit = (GRACE_DUO if c.mode == "duo" else GRACE_TRIO) if in_conversation(c) else WAIT_GRACE
+                if idle > limit:
                     counters["seat_timeout"] += 1
                     c.gone = True
                     leave(c)
