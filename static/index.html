@@ -467,7 +467,7 @@ const state = {
   stats: {duo:0, trio:0, trioWaiting:0},
   screen: null,
   es: null, cid: null, pid: null, me: null,
-  reconnecting: false, retry: 0, retryTimer: null,
+  reconnecting: false, retry: 0, retryTimer: null, lastSeq: 0, transport: "sse", sseFails: 0, offlineSince: 0, session: 0,
   status: "idle",          // waiting | chatting | ended | disconnected
   members: [], items: [],
 };
@@ -537,82 +537,141 @@ setInterval(() => state.screen === "home" && refreshStats(), 8000);
 // ======================= 聊天 =======================
 function connect(){
   disconnect();
-  state.items = []; state.members = []; state.cid = null;
+  state.items = []; state.members = []; state.cid = null; state.lastSeq = 0;
+  state.transport = "sse"; state.sseFails = 0; state.offlineSince = 0;
   state.status = "waiting";
   show("chat");
-  openStream(false);
+  openStream();
   renderChat();
   setTimeout(() => $("#input").focus(), 50);
 }
-// 断线自动重连：服务器会帮我们保留座位 2 分钟，在这之内接回去就还在原来的房间
-const RETRY_MS = [500, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 10000, 15000, 15000, 15000, 15000];
-function openStream(resume){
-  const q = new URLSearchParams({mode: state.mode, bias: state.bias});
-  if (resume) q.set("resume", state.cid);
-  const es = new EventSource("/api/stream?" + q);
-  state.es = es;
-  const on = (name, fn) => es.addEventListener(name, e => {
-    if (state.es !== es) return;
-    if (state.reconnecting){ state.reconnecting = false; state.retry = 0; renderChat(); }
-    try { fn(JSON.parse(e.data || "{}")); } catch (err) { console.error(err); }
-  });
 
-  on("auth", d => { state.cid = d.cid; });
-  on("resumed", () => {});
-  on("expired", () => { es.close(); state.es = null; gaveUp(); });
-  on("hello", d => {
-    state.pid = d.pid; state.me = d.me;
-    renderChat();
-  });
-  on("waiting", () => { state.status = "waiting"; state.members = [state.me]; renderChat(); });
-  on("matched", d => { state.status = "chatting"; state.members = d.members; state.items.push({sys:"matched"}); renderChat(); });
-  on("join", d => { state.status = "chatting"; state.members = d.members; state.items.push({sys:"joined", who:d.member}); renderChat(); });
-  on("leave", d => {
+// ---- 收消息 ----
+// 服务器给每条消息编了号（seq），断线重连时告诉服务器「我收到第几条了」，从下一条接着补，不丢也不重复。
+const GRACE_MS = 115000;      // 服务器帮我们保留座位 2 分钟，这之内一直尝试接回去
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const HANDLERS = {
+  auth: d => { state.cid = d.cid; },
+  resumed: () => {},
+  expired: () => { stopTransport(); gaveUp(); },
+  hello: d => { state.pid = d.pid; state.me = d.me; renderChat(); },
+  waiting: () => { state.status = "waiting"; state.members = [state.me]; renderChat(); },
+  matched: d => { state.status = "chatting"; state.members = d.members; state.items.push({sys:"matched"}); renderChat(); },
+  join: d => { state.status = "chatting"; state.members = d.members; state.items.push({sys:"joined", who:d.member}); renderChat(); },
+  leave: d => {
     state.members = d.members; state.items.push({sys:"left", who:d.member});
     if (d.members.length < 2) state.status = "waiting";
     renderChat();
-  });
-  on("away", d => { state.items.push({sys:"away", who:d.member}); renderChat(); });
-  on("back", d => { state.items.push({sys:"back", who:d.member}); renderChat(); });
-  on("ended", () => { state.status = "ended"; state.items.push({sys:"ended"}); renderChat(); });
-  on("msg", m => {
-    if (state.items.some(i => i.id && i.id === m.id)) return;   // 重连时不重复显示
+  },
+  away: d => { state.items.push({sys:"away", who:d.member}); renderChat(); },
+  back: d => { state.items.push({sys:"back", who:d.member}); renderChat(); },
+  ended: () => { state.status = "ended"; state.items.push({sys:"ended"}); renderChat(); },
+  msg: m => {
+    if (state.items.some(i => i.id && i.id === m.id)) return;
     state.items.push(m);
     if (state.items.length > 300) state.items = state.items.slice(-300);
     renderChat(m.pid === state.pid);
-  });
-  on("stats", d => { state.stats = d; renderHeader(); });
+  },
+  stats: d => { state.stats = d; renderHeader(); },
+};
+function online(){   // 收到服务器的任何回应，说明连接是好的
+  state.offlineSince = 0; state.retry = 0;
+  if (state.reconnecting){ state.reconnecting = false; renderChat(); }
+}
+function handle(name, d, seq){
+  if (seq){ if (seq <= state.lastSeq) return; state.lastSeq = seq; }
+  online();
+  try { HANDLERS[name]?.(d); } catch (err) { console.error(err); }
+}
+
+// 方式一：长连接（最快）
+function openStream(){
+  const q = new URLSearchParams({mode: state.mode, bias: state.bias});
+  if (state.cid){ q.set("resume", state.cid); q.set("after", state.lastSeq); }
+  const es = new EventSource("/api/stream?" + q);
+  state.es = es;
+  Object.keys(HANDLERS).forEach(name => es.addEventListener(name, e => {
+    if (state.es !== es) return;
+    handle(name, JSON.parse(e.data || "{}"), name === "stats" ? 0 : (Number(e.lastEventId) || 0));
+  }));
+  es.onopen = () => { if (state.es === es) online(); };
   es.onerror = () => {
     if (state.es !== es) return;
     es.close(); state.es = null;
+    state.sseFails++;
+    // 长连接一直连不上，或者老是断（有些梯子 / 网络会掐断长连接）→ 换成方式二
+    if (state.sseFails >= (state.cid ? 3 : 2)) return startPolling();
     scheduleReconnect();
   };
 }
 function scheduleReconnect(){
-  if (state.screen !== "chat" || !state.cid || !["waiting","chatting"].includes(state.status)) return gaveUp();
-  if (state.retry >= RETRY_MS.length) return gaveUp();
+  if (state.screen !== "chat" || !["waiting","chatting"].includes(state.status)) return;
+  if (!state.offlineSince) state.offlineSince = Date.now();
+  if (Date.now() - state.offlineSince > GRACE_MS) return gaveUp();
   if (!state.reconnecting){ state.reconnecting = true; renderChat(); }
   clearTimeout(state.retryTimer);
-  state.retryTimer = setTimeout(() => { if (state.reconnecting && !state.es) openStream(true); }, RETRY_MS[state.retry++]);
+  const delay = [500, 1000, 2000, 4000, 6000, 8000, 10000][Math.min(state.retry++, 6)];
+  state.retryTimer = setTimeout(() => { if (!state.es && state.transport === "sse") openStream(); }, delay);
+}
+
+// 方式二：轮询（每次最多等 20 秒，有消息马上返回）。慢一点点，但几乎所有网络都能用
+async function startPolling(){
+  clearTimeout(state.retryTimer);
+  state.transport = "poll";
+  const session = state.session;
+  while (!state.cid){   // 还没进房间：用备用方式进
+    try {
+      const r = await fetch("/api/join", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({mode: state.mode, bias: state.bias})});
+      state.cid = (await r.json()).cid;
+    } catch {
+      if (state.session !== session) return;
+      if (!state.offlineSince) state.offlineSince = Date.now();
+      if (Date.now() - state.offlineSince > GRACE_MS) return gaveUp();
+      await sleep(2000);
+    }
+    if (state.session !== session) return;
+  }
+  while (state.session === session && state.screen === "chat" && ["waiting","chatting"].includes(state.status)){
+    try {
+      const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 30000);
+      const r = await fetch(`/api/poll?cid=${state.cid}&after=${state.lastSeq}`, {signal: ctl.signal, cache: "no-store"});
+      const d = await r.json(); clearTimeout(timer);
+      if (state.session !== session) return;
+      if (d.expired) return gaveUp();
+      online();
+      d.events.forEach(e => handle(e.event, e.data, e.seq));
+      if (d.stats) handle("stats", d.stats, 0);
+    } catch {
+      if (state.session !== session) return;
+      if (!state.offlineSince) state.offlineSince = Date.now();
+      if (Date.now() - state.offlineSince > GRACE_MS) return gaveUp();
+      if (!state.reconnecting){ state.reconnecting = true; renderChat(); }
+      await sleep(2000);
+    }
+  }
+}
+function stopTransport(){
+  clearTimeout(state.retryTimer);
+  state.session = (state.session || 0) + 1;   // 让正在跑的轮询停下
+  if (state.es){ state.es.close(); state.es = null; }
 }
 function gaveUp(){
-  clearTimeout(state.retryTimer);
-  if (state.status === "disconnected" || state.status === "ended") { state.reconnecting = false; return renderChat(); }
+  stopTransport();
   state.reconnecting = false; state.retry = 0;
+  if (state.status === "disconnected" || state.status === "ended") return renderChat();
   state.status = "disconnected"; state.items.push({sys:"disconnected"}); renderChat();
 }
-// 手机切回这个页面时，如果连接断了就马上接回去
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden || state.screen !== "chat") return;
-  if (state.reconnecting && !state.es){ clearTimeout(state.retryTimer); openStream(true); }
-});
-window.addEventListener("online", () => {
-  if (state.reconnecting && !state.es){ clearTimeout(state.retryTimer); openStream(true); }
-});
+// 手机切回这个页面、或者网络恢复时，马上接回去
+function reconnectNow(){
+  if (state.screen !== "chat" || !state.reconnecting) return;
+  if (state.transport === "sse" && !state.es){ clearTimeout(state.retryTimer); openStream(); }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) reconnectNow(); });
+window.addEventListener("online", reconnectNow);
 function disconnect(){
-  clearTimeout(state.retryTimer);
+  stopTransport();
   state.reconnecting = false; state.retry = 0;
-  if (state.es){ state.es.close(); state.es = null; }
   if (state.cid) navigator.sendBeacon?.("/api/leave", new Blob([JSON.stringify({cid: state.cid})], {type: "application/json"}));
 }
 window.addEventListener("pagehide", () => { if (state.screen === "chat") disconnect(); });
@@ -676,13 +735,20 @@ async function send(){
   const input = $("#input"); const text = input.value.trim();
   if (!text || !state.cid) return;
   $("#send").disabled = true;
-  try {
-    const r = await fetch("/api/send", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({cid: state.cid, text})});
-    if (r.status === 429) toast(t("slow"));
-    else if (!r.ok) toast(t("fail"));
-    else { input.value = ""; autoGrow(); }
-  } catch { toast(t("fail")); }
+  // 每条消息带一个编号：网络不好时自动重试，服务器看到同一个编号不会重复发
+  const mid = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  let ok = false, shown = false;
+  for (let i = 0; i < 4 && !ok; i++){
+    try {
+      const r = await fetch("/api/send", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({cid: state.cid, text, mid})});
+      if (r.status === 429){ toast(t("slow")); shown = true; break; }
+      if (!r.ok){ toast(t("fail")); shown = true; break; }
+      ok = true;
+    } catch { await sleep(1000 * (i + 1)); }
+  }
+  if (ok){ if (input.value.trim() === text){ input.value = ""; autoGrow(); } }
+  else if (!shown) toast(t("fail"));
   renderChat(); input.focus();
 }
 $("#send").onclick = send;

@@ -18,6 +18,7 @@
                      填了就把便签存到 Upstash Redis（免费云数据库），服务器重启、重新部署都不会丢
 """
 import base64
+import collections
 import hashlib
 import ipaddress
 import json
@@ -45,8 +46,10 @@ MAX_TEXT = 300
 MIN_INTERVAL = 1.0         # 同一 IP 两条消息最短间隔（秒）
 TRIO_MAX = 3
 GRACE = 120                # 断线后保留座位多少秒（手机锁屏、切 App、梯子换节点都能接回原来的房间）
+AWAY_AFTER = 8             # 断线超过几秒才告诉对方「TA 网络不稳」（一两秒的抖动不打扰对方）
 
 lock = threading.Lock()
+cond = threading.Condition(lock)               # 有新消息时叫醒正在等消息的连接
 clients = {}                                   # cid -> Client（所有在线连接）
 duo_waiting = []                               # [Client]
 trio_rooms = {}                                # rid -> set[Client]
@@ -276,34 +279,42 @@ def lookup_region(ip: str, headers) -> str:
 
 # ---------------- 连接 ----------------
 class Client:
+    """一个聊天的人。消息先按顺序编号放进 log，再由长连接或轮询送出去。
+    断线重连时告诉服务器「我收到第几条了」，就从下一条接着补，不会丢也不会重复。"""
+
     def __init__(self, ip, region, bias, mode):
         self.cid = uuid.uuid4().hex            # 私密：用来发消息
         self.pid = uuid.uuid4().hex[:10]       # 公开：用来区分「是不是我」
         self.ip = ip
-        self.mask = mask_ip(ip)
         self.region = region
         self.bias = bias
         self.mode = mode
         self.room = None                       # 房间 id
         self.peers = None                      # duo/trio: 同房间成员 set
-        self.q = queue.Queue(maxsize=500)
-        self.gen = 0                           # 第几条连接（重连时 +1，旧连接自动退出）
-        self.attached = True
+        self.log = collections.deque(maxlen=400)   # (编号, 事件名, 数据 JSON)
+        self.seq = 0
+        self.stats_dirty = False               # 在线人数有变化（不需要补发，只发最新的）
+        self.gen = 0                           # 第几条长连接（新连接来了，旧的自动退出）
+        self.streams = 0                       # 正在连着的长连接 / 轮询数量
+        self.last_seen = time.time()
+        self.away = False                      # 已经告诉对方「网络不稳」了
         self.gone = False
-        self.recent = []                       # 最近的聊天消息，重连时补发（网页会自动去重）
+        self.mids = collections.deque(maxlen=60)   # 最近发过的消息编号，重试时不重复发
 
     def public(self):
         return {"pid": self.pid, "bias": self.bias, "region": self.region}   # 不再把 IP 发给任何人
 
     def send(self, event, data):
-        chunk = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-        if event == "msg":
-            now = time.time()
-            self.recent = [x for x in self.recent if now - x[0] < 90][-50:] + [(now, chunk)]
-        try:
-            self.q.put_nowait(chunk)
-        except queue.Full:
-            pass
+        """在锁内调用。"""
+        if event == "stats":
+            self.stats_dirty = True
+        else:
+            self.seq += 1
+            self.log.append((self.seq, event, json.dumps(data, ensure_ascii=False)))
+        cond.notify_all()
+
+    def pending(self, after):
+        return [x for x in self.log if x[0] > after]
 
 
 def send_all(targets, event, data):
@@ -361,14 +372,63 @@ def join(c: Client):
             c.send("waiting", {})
 
 
-def finalize(c: Client, gen=None):
-    """断线超过 GRACE 秒还没接回来，才真正离开房间。"""
+def finalize(c: Client):
+    """真正离开（主动离开，或断线超过 GRACE 秒）。"""
     with lock:
-        if c.gone or (gen is not None and (c.attached or c.gen != gen)):
+        if c.gone:
             return
         c.gone = True
         leave(c)
         push_stats()
+        cond.notify_all()
+
+
+def mark_seen(c: Client):
+    """在锁内调用：这个人还在线。之前提示过「网络不稳」的，告诉对方 TA 回来了。"""
+    c.last_seen = time.time()
+    if c.away:
+        c.away = False
+        if c.peers:
+            send_all(c.peers - {c}, "back", {"member": c.public()})
+
+
+def reaper():
+    """后台每 2 秒检查一次：谁断线太久了。"""
+    while True:
+        time.sleep(2)
+        now = time.time()
+        with lock:
+            changed = False
+            for c in list(clients.values()):
+                if c.gone or c.streams > 0:
+                    continue
+                idle = now - c.last_seen
+                if idle > GRACE:
+                    c.gone = True
+                    leave(c)
+                    changed = True
+                elif idle > AWAY_AFTER and not c.away:
+                    c.away = True
+                    if c.peers:
+                        send_all(c.peers - {c}, "away", {"member": c.public()})
+            if changed:
+                push_stats()
+                cond.notify_all()
+
+
+def wait_events(c: Client, after, timeout, gen=None):
+    """在锁内调用：等到有新消息（或超时）。返回 None 表示这条连接该退出了。"""
+    end = time.time() + timeout
+    while True:
+        if c.gone or (gen is not None and c.gen != gen):
+            return None
+        ev = c.pending(after)
+        if ev or c.stats_dirty:
+            return ev
+        left = end - time.time()
+        if left <= 0:
+            return []
+        cond.wait(left)
 
 
 def leave(c: Client):
@@ -441,6 +501,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, stats())
         if url.path == "/api/stream":
             return self.stream(parse_qs(url.query))
+        if url.path == "/api/poll":
+            return self.poll(parse_qs(url.query))
         if url.path == "/api/notes":
             viewer = ip_key(self.client_ip())
             since = (parse_qs(url.query).get("v") or [""])[0]
@@ -490,11 +552,12 @@ class Handler(BaseHTTPRequestHandler):
                   "/api/notes": (self.post_note, POST_BODY_MAX),
                   "/api/like": (self.post_like, 1024),
                   "/api/leave": (self.post_leave, 1024),
+                  "/api/join": (self.post_join, 1024),
                   "/api/notes/delete": (self.post_delete, 1024)}
         if path not in routes:
             return self.send_json(404, {"error": "not found"})
         fn, limit = routes[path]
-        if path != "/api/send" and not ready:
+        if path in ("/api/notes", "/api/like", "/api/notes/delete") and not ready:
             return self.send_json(503, {"error": "starting"})
         data = self.read_json(limit)
         if data is None:
@@ -575,12 +638,15 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_send(self, data):
         text = str(data.get("text", "")).strip()[:MAX_TEXT]
+        mid = str(data.get("mid", ""))[:40]
         now = time.time()
         with lock:
             # 只认随机身份码 cid（128 位，猜不到）。不再核对 IP：挂梯子的人每个请求的 IP 可能都不一样
             c = clients.get(str(data.get("cid", "")))
             if not c or c.gone or not text:
                 return self.send_json(400, {"error": "bad request"})
+            if mid and mid in c.mids:               # 网络不好时网页会重试，同一条不重复发
+                return self.send_json(200, {"ok": True, "dup": True})
             if c.peers and len(c.peers) >= 2:
                 targets = c.peers
             else:
@@ -590,38 +656,91 @@ class Handler(BaseHTTPRequestHandler):
             last_sent[c.cid] = now
             if len(last_sent) > 50000:
                 last_sent.clear()
-            msg = dict(c.public(), id=uuid.uuid4().hex[:12], text=text, ts=int(now * 1000))
+            if mid:
+                c.mids.append(mid)
+            mark_seen(c)
+            msg = dict(c.public(), id=mid or uuid.uuid4().hex[:12], text=text, ts=int(now * 1000))
             send_all(targets, "msg", msg)
         self.send_json(200, {"ok": True})
+
+    def new_client(self, mode, bias):
+        ip = self.client_ip()
+        c = Client(ip, lookup_region(ip, self.headers), bias, mode)
+        with lock:
+            clients[c.cid] = c
+            c.send("auth", {"cid": c.cid})
+            join(c)
+            push_stats()
+        return c
+
+    def post_join(self, data):
+        """备用方式（轮询）开始聊天：长连接连不上时用。"""
+        mode, bias = data.get("mode"), data.get("bias")
+        if mode not in ("duo", "trio") or bias not in MEMBERS:
+            return self.send_json(400, {"error": "bad request"})
+        c = self.new_client(mode, bias)
+        self.send_json(200, {"cid": c.cid})
+
+    def poll(self, qs):
+        """备用方式：最多等 20 秒，有新消息就马上返回。"""
+        cid = (qs.get("cid") or [""])[0]
+        try:
+            after = int((qs.get("after") or ["0"])[0])
+        except ValueError:
+            after = 0
+        with lock:
+            c = clients.get(cid)
+            if not c or c.gone:
+                return self.send_json(200, {"expired": True})
+            c.streams += 1
+            mark_seen(c)
+        try:
+            with lock:
+                ev = wait_events(c, after, 20)
+                st = None
+                if ev is not None and c.stats_dirty:
+                    c.stats_dirty = False
+                    st = stats()
+        finally:
+            with lock:
+                c.streams -= 1
+                c.last_seen = time.time()
+        if ev is None:
+            return self.send_json(200, {"expired": True})
+        body = ('{"events":[' + ",".join(
+            f'{{"seq":{n},"event":"{e}","data":{d}}}' for n, e, d in ev) + '],"stats":' +
+            json.dumps(st) + "}").encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
 
     def stream(self, qs):
         mode = (qs.get("mode") or [""])[0]
         bias = (qs.get("bias") or [""])[0]
         if mode not in ("duo", "trio") or bias not in MEMBERS:
             return self.send_json(400, {"error": "bad request"})
-
-        ip = self.client_ip()
         resume = (qs.get("resume") or [""])[0]
-        with lock:
-            old = clients.get(resume) if resume else None
-            if old and (old.gone or old.mode != mode):
-                old = None
-            if old:   # 接回原来的座位
-                old.gen += 1
-                old.attached = True
-                old.ip = ip            # 手机从 Wi-Fi 换到流量 IP 会变，用新的
-                try:
-                    old.q.put_nowait(("wake", old.gen - 1))   # 叫醒旧连接让它退出
-                except queue.Full:
-                    pass
-        if resume and not old:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(b"event: expired\ndata: {}\n\n")
-            return
-        c = old or Client(ip, lookup_region(ip, self.headers), bias, mode)
+        try:
+            after = int((qs.get("after") or ["0"])[0])
+        except ValueError:
+            after = 0
+
+        c = None
+        if resume:
+            with lock:
+                c = clients.get(resume)
+                if c and (c.gone or c.mode != mode):
+                    c = None
+            if not c:   # 座位已经没了（断线太久 / 服务器重启过）
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b"event: expired\ndata: {}\n\n")
+                return
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -630,53 +749,42 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "keep-alive")
         self.end_headers()
 
+        if c is None:
+            c = self.new_client(mode, bias)
+            after = 0
         with lock:
+            c.gen += 1
             my_gen = c.gen
-            if old:
-                c.send("resumed", {})
-                if c.peers:
-                    send_all(c.peers - {c}, "back", {"member": c.public()})
-                now = time.time()
-                for ts, chunk in c.recent:     # 断线那一下可能丢的消息，补发一遍
-                    if now - ts < 90:
-                        try:
-                            c.q.put_nowait(chunk)
-                        except queue.Full:
-                            break
-            else:
-                clients[c.cid] = c
-                c.send("auth", {"cid": c.cid})
-                join(c)
-                push_stats()
+            c.streams += 1
+            c.ip = self.client_ip()
+            mark_seen(c)
+            cond.notify_all()          # 让同一个人的旧连接退出
+        cursor = after
         try:
-            self.wfile.write(b": open\n\n")
+            self.wfile.write(b"retry: 2000\n: open\n\n")
             self.wfile.flush()
-            while c.gen == my_gen and not c.gone:
-                try:
-                    chunk = c.q.get(timeout=10)
-                except queue.Empty:
-                    chunk = ": ping\n\n"   # 心跳，顺便检测断线
-                if isinstance(chunk, tuple):  # 叫醒信号：是给旧连接的
-                    if chunk[1] == my_gen:
+            while True:
+                with lock:
+                    ev = wait_events(c, cursor, 5, my_gen)
+                    if ev is None:
                         break
-                    continue
-                if c.gen != my_gen:           # 已经有新连接了，消息放回去给它
-                    try:
-                        c.q.put_nowait(chunk)
-                    except queue.Full:
-                        pass
-                    break
-                self.wfile.write(chunk.encode())
+                    st = None
+                    if c.stats_dirty:
+                        c.stats_dirty = False
+                        st = json.dumps(stats())
+                out = [f"id: {n}\nevent: {e}\ndata: {d}\n\n" for n, e, d in ev]
+                if st:
+                    out.append(f"event: stats\ndata: {st}\n\n")
+                self.wfile.write(("".join(out) or ": ping\n\n").encode())   # 没消息就发心跳
                 self.wfile.flush()
+                if ev:
+                    cursor = ev[-1][0]
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
             with lock:
-                if c.gen == my_gen and not c.gone:
-                    c.attached = False
-                    if c.peers:      # 告诉对方：TA 网络不稳，先别走
-                        send_all(c.peers - {c}, "away", {"member": c.public()})
-                    threading.Timer(GRACE, finalize, args=(c, my_gen)).start()
+                c.streams -= 1
+                c.last_seen = time.time()
 
 
 class Server(ThreadingHTTPServer):
@@ -684,6 +792,7 @@ class Server(ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
+    threading.Thread(target=reaper, daemon=True).start()
     threading.Thread(target=load_notes, daemon=True).start()   # 先让网站能打开，再在后台读便签
     print(f"TME TALK 已启动 → http://localhost:{PORT}  (Ctrl+C 停止)")
     Server(("0.0.0.0", PORT), Handler).serve_forever()
