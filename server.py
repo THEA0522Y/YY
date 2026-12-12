@@ -4,6 +4,7 @@
 模式（都是随机匹配，随时可以退出）：
   duo   1V1 随机匹配
   trio  最多 3 人的随机小房间（2 人即开聊，第 3 人随时可加入）
+另有「广场」留言墙：取一个 6 字以内的名字贴便签（文字 80 词以内，或手绘），大家可以点赞。
 
 运行： python3 server.py         然后打开 http://localhost:8000
 可选环境变量：
@@ -11,11 +12,15 @@
   TRUST_PROXY=1      部署在反向代理（Render / Railway / Nginx / Cloudflare 等）后面时打开，
                      才会从 X-Forwarded-For / CF-IPCountry 读取真实 IP 和地区
   GEO_LOOKUP=0       关闭 ip-api.com 地区查询（关闭后只能依赖 CF-IPCountry 头）
+  DATA_FILE=...      广场便签保存位置（默认 notes.json，和 server.py 同目录）
 """
+import base64
+import hashlib
 import ipaddress
 import json
 import os
 import queue
+import re
 import threading
 import time
 import urllib.request
@@ -27,7 +32,9 @@ PORT = int(os.environ.get("PORT", "8000"))
 TRUST_PROXY = os.environ.get("TRUST_PROXY") == "1"
 PROXY_HOPS = max(1, int(os.environ.get("PROXY_HOPS", "1")))   # 没有 CF-Connecting-IP 时，从 X-Forwarded-For 右边数第几项是真实 IP
 GEO_LOOKUP = os.environ.get("GEO_LOOKUP", "1") != "0"
-STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+DATA_FILE = os.environ.get("DATA_FILE") or os.path.join(BASE_DIR, "notes.json")
 
 MEMBERS = ["hyunsuk", "jihoon", "yoshi", "junkyu", "jaehyuk", "asahi",
            "doyoung", "haruto", "jeongwoo", "junghwan", "ot10"]
@@ -40,6 +47,76 @@ clients = {}                                   # cid -> Client（所有在线连
 duo_waiting = []                               # [Client]
 trio_rooms = {}                                # rid -> set[Client]
 last_sent = {}                                 # ip -> timestamp
+
+# ---------------- 广场（留言墙） ----------------
+NOTE_COLORS = ("yellow", "purple", "blue", "pink")
+NAME_MAX = 6                 # 名字最多 6 个字符
+WORDS_MAX = 80               # 便签最多 80 个词（中文/日文每个字算 1 个词）
+NOTE_CHARS_MAX = 400         # 再加一个字符上限，防止一长串没空格的字
+IMG_MAX = 150 * 1024         # 手绘图片最大 150KB
+NOTES_MAX = 500              # 最多保留最近 500 张便签
+NOTE_INTERVAL = 15.0         # 同一 IP 两次贴便签最短间隔（秒）
+POST_BODY_MAX = 260 * 1024
+SALT = os.environ.get("LIKE_SALT") or uuid.uuid4().hex   # 点赞只记 IP 的哈希，不保存 IP 本身
+notes = []                   # 最新的在前
+last_note = {}               # ip -> timestamp
+_CJK = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+WORD_RE = re.compile(f"[{_CJK}]|(?:(?![{_CJK}])\\w)+")
+PNG_PREFIX = "data:image/png;base64,"
+
+
+def count_words(text: str) -> int:
+    return len(WORD_RE.findall(text))
+
+
+def ip_key(ip: str) -> str:
+    return hashlib.sha256((SALT + ip).encode()).hexdigest()[:16]
+
+
+def note_public(n, viewer):
+    d = {k: n[k] for k in ("id", "name", "color", "region", "ts", "likes")}
+    if n.get("img"):
+        d["img"] = n["img"]
+    else:
+        d["text"] = n["text"]
+    d["liked"] = viewer in n["likers"]
+    return d
+
+
+def load_notes():
+    global SALT
+    try:
+        with open(DATA_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        SALT = data.get("salt") or SALT
+        for n in data.get("notes", [])[:NOTES_MAX]:
+            n["likers"] = set(n.get("likers", []))
+            n["likes"] = len(n["likers"])
+            notes.append(n)
+    except (FileNotFoundError, ValueError, OSError):
+        pass
+
+
+def save_notes():
+    """在锁内调用。先写临时文件再改名，避免写到一半坏掉。"""
+    try:
+        tmp = DATA_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"salt": SALT, "notes": [dict(n, likers=sorted(n["likers"])) for n in notes]},
+                      f, ensure_ascii=False)
+        os.replace(tmp, DATA_FILE)
+    except OSError:
+        pass
+
+
+def valid_png(data_url: str) -> bool:
+    if not data_url.startswith(PNG_PREFIX) or len(data_url) > IMG_MAX * 4 // 3 + 64:
+        return False
+    try:
+        raw = base64.b64decode(data_url[len(PNG_PREFIX):], validate=True)
+    except ValueError:
+        return False
+    return raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw) <= IMG_MAX
 
 
 # ---------------- IP / 地区 ----------------
@@ -233,17 +310,99 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, stats())
         if url.path == "/api/stream":
             return self.stream(parse_qs(url.query))
+        if url.path == "/api/notes":
+            viewer = ip_key(self.client_ip())
+            with lock:
+                return self.send_json(200, {"notes": [note_public(n, viewer) for n in notes]})
         self.send_json(404, {"error": "not found"})
 
-    def do_POST(self):
-        if urlparse(self.path).path != "/api/send":
-            return self.send_json(404, {"error": "not found"})
+    def read_json(self, limit):
         try:
-            length = min(int(self.headers.get("Content-Length", 0)), 4096)
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            return None
+        if length > limit:
+            return None
+        try:
             data = json.loads(self.rfile.read(length) or b"{}")
-        except (ValueError, json.JSONDecodeError):
-            return self.send_json(400, {"error": "bad request"})
+        except (ValueError, UnicodeDecodeError):
+            return None
+        return data if isinstance(data, dict) else None
 
+    def do_POST(self):
+        path = urlparse(self.path).path
+        routes = {"/api/send": (self.post_send, 4096),
+                  "/api/notes": (self.post_note, POST_BODY_MAX),
+                  "/api/like": (self.post_like, 1024),
+                  "/api/notes/delete": (self.post_delete, 1024)}
+        if path not in routes:
+            return self.send_json(404, {"error": "not found"})
+        fn, limit = routes[path]
+        data = self.read_json(limit)
+        if data is None:
+            self.close_connection = True
+            return self.send_json(400, {"error": "bad request"})
+        fn(data)
+
+    # ---- 广场 ----
+    def post_note(self, data):
+        name = re.sub(r"[\x00-\x1f\x7f]", "", str(data.get("name", ""))).strip()
+        color = data.get("color")
+        text = str(data.get("text") or "").strip()
+        img = data.get("img")
+        if not name or len(name) > NAME_MAX or color not in NOTE_COLORS:
+            return self.send_json(400, {"error": "bad request"})
+        if img:
+            if not isinstance(img, str) or not valid_png(img):
+                return self.send_json(400, {"error": "bad image"})
+            text = ""
+        else:
+            img = None
+            if not text or len(text) > NOTE_CHARS_MAX or count_words(text) > WORDS_MAX:
+                return self.send_json(400, {"error": "too long"})
+        ip = self.client_ip()
+        now = time.time()
+        region = lookup_region(ip, self.headers)
+        with lock:
+            if now - last_note.get(ip, 0) < NOTE_INTERVAL:
+                return self.send_json(429, {"error": "slow down"})
+            last_note[ip] = now
+            if len(last_note) > 50000:
+                last_note.clear()
+            n = {"id": uuid.uuid4().hex[:12], "key": uuid.uuid4().hex, "name": name, "color": color,
+                 "text": text, "img": img, "region": region, "ts": int(now * 1000),
+                 "likes": 0, "likers": set()}
+            notes.insert(0, n)
+            del notes[NOTES_MAX:]
+            save_notes()
+            out = note_public(n, ip_key(ip))
+        self.send_json(200, {"note": out, "key": n["key"]})
+
+    def post_like(self, data):
+        viewer = ip_key(self.client_ip())
+        with lock:
+            n = next((x for x in notes if x["id"] == data.get("id")), None)
+            if not n:
+                return self.send_json(404, {"error": "not found"})
+            if viewer in n["likers"]:
+                n["likers"].discard(viewer)
+            else:
+                n["likers"].add(viewer)
+            n["likes"] = len(n["likers"])
+            save_notes()
+            self.send_json(200, {"likes": n["likes"], "liked": viewer in n["likers"]})
+
+    def post_delete(self, data):
+        with lock:
+            n = next((x for x in notes if x["id"] == data.get("id")), None)
+            if not n or not data.get("key") or data.get("key") != n.get("key"):
+                return self.send_json(403, {"error": "forbidden"})
+            notes.remove(n)
+            save_notes()
+        self.send_json(200, {"ok": True})
+
+    # ---- 聊天 ----
+    def post_send(self, data):
         text = str(data.get("text", "")).strip()[:MAX_TEXT]
         ip = self.client_ip()
         now = time.time()
@@ -306,5 +465,6 @@ class Server(ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
+    load_notes()
     print(f"TME TALK 已启动 → http://localhost:{PORT}  (Ctrl+C 停止)")
     Server(("0.0.0.0", PORT), Handler).serve_forever()

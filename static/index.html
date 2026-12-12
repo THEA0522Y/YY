@@ -19,7 +19,7 @@
   .lang{position:fixed;top:12px;right:12px;z-index:5;display:flex;align-items:center;gap:4px;background:#fff;
         border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 10px;font-size:13px;box-shadow:0 2px 8px rgba(30,60,110,.06)}
   .lang select{border:none;background:none;font:inherit;outline:none;cursor:pointer}
-  #chat:not(.hidden) ~ .lang{display:none}
+  #chat:not(.hidden) ~ .lang, #plaza:not(.hidden) ~ .lang{display:none}
 
   .screen{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:56px 16px 24px}
   .credit{margin-top:18px;font-size:12px;color:#9aa4b2;text-align:center}
@@ -91,7 +91,67 @@
   .composer textarea:disabled{background:var(--bg)}
   .send{padding:0 18px;border-radius:14px;background:var(--blue);color:#fff;font-weight:700;white-space:nowrap}
   .send:disabled{background:#b9cff3}
-  .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(24,32,44,.9);color:#fff;font-size:13px;padding:8px 14px;border-radius:999px;opacity:0;transition:.2s;pointer-events:none}
+  /* plaza entry on home */
+  .plaza-entry{width:100%;margin-top:10px;display:flex;align-items:center;gap:12px;padding:13px 16px;border-radius:14px;
+               background:linear-gradient(135deg,#fff6bf,#ffe3ee 50%,#dff0ff);text-align:left}
+  .plaza-entry .ic{font-size:22px}
+  .plaza-entry .tx{flex:1}
+  .plaza-entry b{display:block;font-size:15px}
+  .plaza-entry span{font-size:12px;color:var(--sub)}
+  .plaza-entry em{font-style:normal;font-size:20px;color:var(--sub)}
+
+  /* plaza */
+  #plaza{min-height:100%;max-width:960px;margin:0 auto;background:#fffdf7}
+  #plaza .top{position:sticky;top:0;z-index:3;background:rgba(255,253,247,.94);backdrop-filter:blur(6px)}
+  .wall{column-width:200px;column-gap:14px;padding:16px 14px 110px}
+  @media (max-width:520px){ .wall{column-count:2;column-width:auto;column-gap:10px;padding:12px 10px 100px} .sticky{padding:11px 11px 8px} .sticky .body{font-size:14px} .sticky .foot{flex-wrap:wrap} }
+  .sticky{break-inside:avoid;margin:0 0 14px;padding:14px 14px 10px;border-radius:4px 4px 14px 4px;
+          box-shadow:0 6px 14px rgba(60,50,20,.10),0 1px 2px rgba(60,50,20,.08);position:relative}
+  .sticky.c-yellow{background:#fff3b0}.sticky.c-purple{background:#e9dcff}.sticky.c-blue{background:#d8ecff}.sticky.c-pink{background:#ffdbe8}
+  .sticky .body{font-size:15px;line-height:1.55;white-space:pre-wrap;word-break:break-word;min-height:24px}
+  .sticky img{display:block;width:100%;border-radius:4px}
+  .sticky .foot{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px;color:rgba(40,40,40,.55)}
+  .sticky .foot .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .sticky .foot .who b{color:rgba(30,30,30,.85);font-weight:700}
+  .like{display:flex;align-items:center;gap:3px;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,.55);font-size:12px;color:#6b6b6b}
+  .like.on{color:#e5484d;background:#fff}
+  .like:active{transform:scale(.92)}
+  .sticky .del{position:absolute;top:4px;right:6px;width:22px;height:22px;border-radius:50%;font-size:14px;color:rgba(0,0,0,.35)}
+  .sticky .del:hover{background:rgba(255,255,255,.6);color:#e5484d}
+  .empty{column-span:all;text-align:center;color:var(--sub);font-size:14px;margin-top:20vh}
+  .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(22px + env(safe-area-inset-bottom));z-index:4;
+       padding:14px 26px;border-radius:999px;background:var(--blue);color:#fff;font-weight:700;font-size:15px;box-shadow:0 8px 22px rgba(61,139,253,.4)}
+
+  /* note editor */
+  .sheet-bg{position:fixed;inset:0;z-index:10;background:rgba(20,26,36,.45);display:flex;align-items:flex-end;justify-content:center}
+  .sheet{width:100%;max-width:440px;max-height:94%;overflow-y:auto;background:#fff;border-radius:22px 22px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+  @media (min-width:600px){ .sheet-bg{align-items:center} .sheet{border-radius:22px} }
+  .sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+  .sheet-head b{font-size:17px}
+  .sheet-head button{width:32px;height:32px;border-radius:50%;font-size:20px;color:var(--sub)}
+  .sheet .label{margin:16px 0 8px}
+  .field{width:100%;border:1px solid var(--line);border-radius:12px;padding:11px 13px;font:inherit;font-size:15px;outline:none;background:#fafcff}
+  .field:focus{border-color:var(--blue);background:#fff}
+  .swatches{display:flex;gap:12px}
+  .sw{width:34px;height:34px;border-radius:50%;border:2px solid transparent;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
+  .sw.on{border-color:var(--ink)}
+  .tabs{display:flex;background:var(--bg);border-radius:12px;padding:3px;margin-top:16px}
+  .tabs button{flex:1;padding:8px;border-radius:10px;font-size:14px;color:var(--sub)}
+  .tabs button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .paper{margin-top:12px;border-radius:6px 6px 16px 6px;transition:background .15s}
+  .paper.c-yellow{background:#fff3b0}.paper.c-purple{background:#e9dcff}.paper.c-blue{background:#d8ecff}.paper.c-pink{background:#ffdbe8}
+  .paper textarea{display:block;width:100%;height:150px;border:none;background:transparent;resize:none;padding:14px;font:inherit;font-size:15px;line-height:1.55;outline:none}
+  .paper canvas{display:block;width:100%;aspect-ratio:1;touch-action:none;cursor:crosshair}
+  .counter{text-align:right;font-size:12px;color:var(--sub);margin-top:6px}
+  .counter.over{color:#e5484d;font-weight:600}
+  .tools{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .pen{width:26px;height:26px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}
+  .pen.on{box-shadow:0 0 0 2px var(--ink)}
+  .tool{padding:5px 11px;border-radius:999px;border:1px solid var(--line);font-size:13px}
+  .tool.on{border-color:var(--ink);font-weight:600}
+  .tools .sp{flex:1}
+
+  .toast{position:fixed;z-index:20;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(24,32,44,.9);color:#fff;font-size:13px;padding:8px 14px;border-radius:999px;opacity:0;transition:.2s;pointer-events:none}
   .toast.show{opacity:1}
 </style>
 </head>
@@ -120,6 +180,11 @@
     <div class="modes" id="modes"></div>
 
     <button class="primary" id="start" data-t="start" disabled></button>
+    <button class="plaza-entry" id="to-plaza">
+      <span class="ic">🧱</span>
+      <span class="tx"><b data-t="plaza"></b><span data-t="plazaSub"></span></span>
+      <em>›</em>
+    </button>
     <p class="note" data-t="note"></p>
   </div>
   <p class="credit" data-credit></p>
@@ -138,6 +203,42 @@
     <button class="send" id="send" data-t="send"></button>
   </div>
 </section>
+
+<section id="plaza" class="hidden">
+  <div class="top">
+    <button class="back" id="plaza-back">‹</button>
+    <div class="t"><b data-t="plaza"></b><div id="p-sub"></div></div>
+  </div>
+  <div class="wall" id="wall"></div>
+  <button class="fab" id="new-note" data-t="newNote"></button>
+</section>
+
+<div class="sheet-bg hidden" id="editor">
+  <div class="sheet">
+    <div class="sheet-head"><b data-t="newNote"></b><button id="ed-close">×</button></div>
+
+    <div class="label"><span data-t="myName"></span><small data-t="nameSub"></small></div>
+    <input class="field" id="ed-name" autocomplete="off">
+
+    <div class="label" data-t="color"></div>
+    <div class="swatches" id="ed-colors"></div>
+
+    <div class="tabs" id="ed-tabs">
+      <button data-kind="text" data-t="write"></button>
+      <button data-kind="draw" data-t="draw"></button>
+    </div>
+
+    <div class="paper" id="ed-paper">
+      <textarea id="ed-text"></textarea>
+      <canvas id="ed-canvas" width="480" height="480" class="hidden"></canvas>
+    </div>
+    <div class="counter" id="ed-count"></div>
+    <div class="tools hidden" id="ed-tools"></div>
+
+    <button class="primary" id="ed-post" data-t="post"></button>
+    <p class="note" data-t="plazaNote"></p>
+  </div>
+</div>
 
 <label class="lang">🌐
   <select id="lang">
@@ -167,6 +268,12 @@ const I18N = {
     matched:"已连上！打个招呼吧 👋", joined:"{who} 加入了", left:"{who} 离开了",
     ended:"对方离开了聊天", disconnected:"连接断开了", next:"换一个", again:"重新匹配",
     credit:"作者：来自中国的 TME · {name}",
+    plaza:"TME 广场", plazaSub:"留言墙 · 贴一张便签，大家都能看到", plazaCount:"{n} 张便签", newNote:"＋ 贴便签",
+    myName:"我的名字", nameSub:"(6 个字以内，只有贴便签需要)", color:"便签颜色", write:"✏️ 打字", draw:"🎨 画画",
+    notePh:"想对 TREASURE 或 TME 说点什么…", words:"{n}/80 词", post:"贴上去", pen:"画笔", eraser:"橡皮", clear:"清空",
+    empty:"还没有便签，来贴第一张吧！", needName:"先取个名字吧", nameLong:"名字最多 6 个字", needBody:"写点什么或画点什么吧",
+    tooLong:"超过 80 词啦", slowNote:"贴太快啦，等 15 秒再来～", posted:"贴好啦！", del:"删除这张便签？", imgBig:"画得太复杂啦，简单一点试试",
+    plazaNote:"便签会公开显示名字和地区（不显示 IP），不能评论，只能点赞。请不要贴个人信息。",
     ph:"说点什么…", phWait:"等人进来就能聊天啦", send:"发送", slow:"发太快啦，歇一秒～", fail:"发送失败",
     CN:"中国大陆", HK:"香港", MO:"澳门", TW:"台湾", LOCAL:"本机", XX:"未知地区",
   },
@@ -184,6 +291,12 @@ const I18N = {
     matched:"已連上！打個招呼吧 👋", joined:"{who} 加入了", left:"{who} 離開了",
     ended:"對方離開了聊天", disconnected:"連線中斷了", next:"換一個", again:"重新配對",
     credit:"作者：來自中國的 TME · {name}",
+    plaza:"TME 廣場", plazaSub:"留言牆 · 貼一張便條，大家都看得到", plazaCount:"{n} 張便條", newNote:"＋ 貼便條",
+    myName:"我的名字", nameSub:"(6 個字以內，只有貼便條需要)", color:"便條顏色", write:"✏️ 打字", draw:"🎨 畫畫",
+    notePh:"想對 TREASURE 或 TME 說點什麼…", words:"{n}/80 詞", post:"貼上去", pen:"畫筆", eraser:"橡皮擦", clear:"清空",
+    empty:"還沒有便條，來貼第一張吧！", needName:"先取個名字吧", nameLong:"名字最多 6 個字", needBody:"寫點什麼或畫點什麼吧",
+    tooLong:"超過 80 詞囉", slowNote:"貼太快了，等 15 秒再來～", posted:"貼好囉！", del:"刪除這張便條？", imgBig:"畫得太複雜了，簡單一點試試",
+    plazaNote:"便條會公開顯示名字和地區（不顯示 IP），不能留言，只能按讚。請不要公開個人資料。",
     ph:"說點什麼…", phWait:"等人進來就能聊天囉", send:"傳送", slow:"太快了，休息一秒～", fail:"傳送失敗",
     CN:"中國大陸", HK:"香港", MO:"澳門", TW:"台灣", LOCAL:"本機", XX:"未知地區",
   },
@@ -201,6 +314,12 @@ const I18N = {
     matched:"Connected! Say hi 👋", joined:"{who} joined", left:"{who} left",
     ended:"Your partner left the chat", disconnected:"Disconnected", next:"Next", again:"Match again",
     credit:"Made by {name}, a TME from China",
+    plaza:"TME Plaza", plazaSub:"Message wall · post a sticky note for everyone", plazaCount:"{n} notes", newNote:"＋ New note",
+    myName:"My name", nameSub:"(up to 6 characters, only needed to post)", color:"Note color", write:"✏️ Write", draw:"🎨 Draw",
+    notePh:"Say something to TREASURE or fellow TMEs…", words:"{n}/80 words", post:"Post it", pen:"Pen", eraser:"Eraser", clear:"Clear",
+    empty:"No notes yet — post the first one!", needName:"Pick a name first", nameLong:"Name can be 6 characters max", needBody:"Write or draw something first",
+    tooLong:"Over 80 words", slowNote:"Too fast — wait 15 seconds", posted:"Posted!", del:"Delete this note?", imgBig:"Drawing is too detailed — try a simpler one",
+    plazaNote:"Notes show your name and region (never your IP). No comments — likes only. Don't share personal info.",
     ph:"Say something…", phWait:"You can chat once someone joins", send:"Send", slow:"Too fast — wait a second", fail:"Failed to send",
     CN:"Mainland China", HK:"Hong Kong", MO:"Macau", TW:"Taiwan", LOCAL:"Local", XX:"Unknown",
   },
@@ -218,6 +337,12 @@ const I18N = {
     matched:"つながりました！あいさつしよう 👋", joined:"{who} が参加しました", left:"{who} が退出しました",
     ended:"相手が退出しました", disconnected:"接続が切れました", next:"次へ", again:"もう一度マッチ",
     credit:"作者：中国の TME · {name}",
+    plaza:"TME 広場", plazaSub:"メッセージウォール・付箋を貼ってみんなとシェア", plazaCount:"付箋 {n} 枚", newNote:"＋ 付箋を貼る",
+    myName:"名前", nameSub:"(6文字まで・貼るときだけ必要)", color:"付箋の色", write:"✏️ 文字", draw:"🎨 お絵かき",
+    notePh:"TREASURE や TME へのメッセージ…", words:"{n}/80 語", post:"貼る", pen:"ペン", eraser:"消しゴム", clear:"全部消す",
+    empty:"まだ付箋がありません。最初の1枚をどうぞ！", needName:"先に名前を入れてね", nameLong:"名前は6文字まで", needBody:"何か書くか描いてね",
+    tooLong:"80語を超えています", slowNote:"速すぎます。15秒待ってね", posted:"貼りました！", del:"この付箋を削除しますか？", imgBig:"絵が複雑すぎます。もう少しシンプルに",
+    plazaNote:"付箋には名前と地域が表示されます（IP は表示されません）。コメントはできず、いいねだけです。個人情報は書かないでください。",
     ph:"メッセージを入力…", phWait:"誰かが来たら話せます", send:"送信", slow:"速すぎます。少し待ってね", fail:"送信できませんでした",
     CN:"中国本土", HK:"香港", MO:"マカオ", TW:"台湾", LOCAL:"ローカル", XX:"不明",
   },
@@ -235,6 +360,12 @@ const I18N = {
     matched:"연결됐어요! 인사해 보세요 👋", joined:"{who} 님이 들어왔어요", left:"{who} 님이 나갔어요",
     ended:"상대방이 채팅을 나갔어요", disconnected:"연결이 끊겼어요", next:"다음", again:"다시 매칭",
     credit:"제작: 중국의 TME · {name}",
+    plaza:"TME 광장", plazaSub:"메시지 월 · 포스트잇을 붙여 모두와 나눠요", plazaCount:"포스트잇 {n}개", newNote:"＋ 포스트잇 붙이기",
+    myName:"내 이름", nameSub:"(6자 이내, 붙일 때만 필요)", color:"포스트잇 색", write:"✏️ 글쓰기", draw:"🎨 그림",
+    notePh:"TREASURE나 TME에게 하고 싶은 말…", words:"{n}/80 단어", post:"붙이기", pen:"펜", eraser:"지우개", clear:"전체 지우기",
+    empty:"아직 포스트잇이 없어요. 첫 번째로 붙여 보세요!", needName:"이름을 먼저 정해 주세요", nameLong:"이름은 6자까지예요", needBody:"글을 쓰거나 그림을 그려 주세요",
+    tooLong:"80단어를 넘었어요", slowNote:"너무 빨라요, 15초 후에 다시", posted:"붙였어요!", del:"이 포스트잇을 삭제할까요?", imgBig:"그림이 너무 복잡해요, 조금 더 간단하게",
+    plazaNote:"포스트잇에는 이름과 지역이 표시돼요 (IP는 표시 안 됨). 댓글은 없고 좋아요만 가능해요. 개인정보는 올리지 마세요.",
     ph:"메시지 입력…", phWait:"누군가 들어오면 대화할 수 있어요", send:"전송", slow:"너무 빨라요, 잠깐만요", fail:"전송 실패",
     CN:"중국 본토", HK:"홍콩", MO:"마카오", TW:"대만", LOCAL:"로컬", XX:"알 수 없음",
   },
@@ -472,6 +603,182 @@ $("#input").addEventListener("input", autoGrow);
 $("#back").onclick = () => { disconnect(); show("home"); refreshStats(); };
 $("#next").onclick = connect;
 
+// ======================= 广场 =======================
+const NOTE_COLORS = ["yellow","purple","blue","pink"];
+const NOTE_BG = {yellow:"#fff3b0", purple:"#e9dcff", blue:"#d8ecff", pink:"#ffdbe8"};
+const PEN_COLORS = ["#2b2b2b","#3d8bfd","#e5484d","#f59e0b","#10b981","#a855f7"];
+const CJK = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff";
+const WORD_RE = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
+function countWords(s){ return (s.match(WORD_RE) || []).length; }
+const plaza = {notes: [], sig: "", timer: null,
+  keys: JSON.parse(localStorage.getItem("tt_keys") || "{}"),
+  ed: {color: localStorage.getItem("tt_color") || "yellow", kind: "text", pen: PEN_COLORS[0], eraser: false, drawn: false}};
+
+async function loadNotes(){
+  try {
+    const d = await (await fetch("/api/notes")).json();
+    const sig = JSON.stringify(d.notes.map(n => [n.id, n.likes, n.liked]));
+    if (sig !== plaza.sig){ plaza.sig = sig; plaza.notes = d.notes; renderWall(); }
+  } catch {}
+}
+function openPlaza(){
+  show("plaza"); loadNotes();
+  clearInterval(plaza.timer);
+  plaza.timer = setInterval(() => { if (state.screen === "plaza" && !document.hidden) loadNotes(); }, 10000);
+}
+function renderWall(){
+  if (state.screen !== "plaza") return;
+  $("#p-sub").textContent = t("plazaCount", {n: plaza.notes.length});
+  const wall = $("#wall"); wall.innerHTML = "";
+  if (!plaza.notes.length){ wall.appendChild(el("div","empty",t("empty"))); return; }
+  plaza.notes.forEach(n => wall.appendChild(noteEl(n)));
+}
+function tilt(id){ let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) | 0; return ((Math.abs(h) % 7) - 3) * 0.5; }
+function fmtDate(ts){
+  const d = new Date(ts), now = new Date();
+  return d.toDateString() === now.toDateString() ? fmtTime(ts) : `${d.getMonth()+1}/${d.getDate()}`;
+}
+function noteEl(n){
+  const box = el("div", "sticky c-" + (NOTE_COLORS.includes(n.color) ? n.color : "yellow"));
+  box.style.transform = `rotate(${tilt(n.id)}deg)`;
+  if (n.img){ const img = new Image(); img.src = n.img; img.alt = ""; img.loading = "lazy"; box.appendChild(img); }
+  else box.appendChild(el("div","body",n.text));
+  const foot = el("div","foot");
+  const w = el("span","who"); w.append(el("b","",n.name), ` · ${regionName(n.region)} · ${fmtDate(n.ts)}`);
+  const like = el("button", "like" + (n.liked ? " on" : ""), `${n.liked ? "♥" : "♡"} ${n.likes}`);
+  like.onclick = () => toggleLike(n);
+  foot.append(w, like); box.appendChild(foot);
+  if (plaza.keys[n.id]){
+    const x = el("button","del","×"); x.onclick = () => deleteNote(n); box.appendChild(x);
+  }
+  return box;
+}
+async function toggleLike(n){
+  try {
+    const r = await fetch("/api/like", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: n.id})});
+    if (!r.ok) return loadNotes();
+    const d = await r.json(); n.likes = d.likes; n.liked = d.liked;
+    plaza.sig = ""; renderWall();
+  } catch { toast(t("fail")); }
+}
+async function deleteNote(n){
+  if (!confirm(t("del"))) return;
+  try {
+    const r = await fetch("/api/notes/delete", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({id: n.id, key: plaza.keys[n.id]})});
+    if (r.ok || r.status === 403){ delete plaza.keys[n.id]; localStorage.setItem("tt_keys", JSON.stringify(plaza.keys)); }
+    plaza.notes = plaza.notes.filter(x => x.id !== n.id); renderWall(); plaza.sig = "";
+  } catch { toast(t("fail")); }
+}
+
+// ---- 编辑器 ----
+const cv = $("#ed-canvas"), ctx = cv.getContext("2d");
+function openEditor(){
+  $("#ed-name").value = localStorage.getItem("tt_name") || "";
+  $("#editor").classList.remove("hidden");
+  renderEditor();
+  setTimeout(() => ($("#ed-name").value ? $("#ed-text") : $("#ed-name")).focus(), 50);
+}
+function closeEditor(){ $("#editor").classList.add("hidden"); }
+function renderEditor(){
+  const ed = plaza.ed;
+  $("#ed-name").placeholder = t("nameSub").replace(/[()（）]/g, "");
+  const sw = $("#ed-colors"); sw.innerHTML = "";
+  NOTE_COLORS.forEach(c => {
+    const b = el("button", "sw" + (ed.color === c ? " on" : ""));
+    b.style.background = NOTE_BG[c]; b.onclick = () => { ed.color = c; localStorage.setItem("tt_color", c); renderEditor(); };
+    sw.appendChild(b);
+  });
+  $("#ed-paper").className = "paper c-" + ed.color;
+  document.querySelectorAll("#ed-tabs button").forEach(b => {
+    b.classList.toggle("on", b.dataset.kind === ed.kind);
+    b.onclick = () => { ed.kind = b.dataset.kind; renderEditor(); };
+  });
+  const draw = ed.kind === "draw";
+  $("#ed-text").classList.toggle("hidden", draw);
+  cv.classList.toggle("hidden", !draw);
+  $("#ed-tools").classList.toggle("hidden", !draw);
+  $("#ed-count").classList.toggle("hidden", draw);
+  $("#ed-text").placeholder = t("notePh");
+  updateCount();
+  const tools = $("#ed-tools"); tools.innerHTML = "";
+  PEN_COLORS.forEach(c => {
+    const p = el("button", "pen" + (!ed.eraser && ed.pen === c ? " on" : ""));
+    p.style.background = c; p.onclick = () => { ed.pen = c; ed.eraser = false; renderEditor(); };
+    tools.appendChild(p);
+  });
+  const er = el("button", "tool" + (ed.eraser ? " on" : ""), t("eraser"));
+  er.onclick = () => { ed.eraser = !ed.eraser; renderEditor(); };
+  const cl = el("button", "tool", t("clear"));
+  cl.onclick = () => { ctx.clearRect(0, 0, cv.width, cv.height); ed.drawn = false; };
+  tools.append(er, el("span","sp"), cl);
+}
+function updateCount(){
+  const n = countWords($("#ed-text").value);
+  const c = $("#ed-count"); c.textContent = t("words", {n}); c.classList.toggle("over", n > 80);
+}
+$("#ed-text").addEventListener("input", updateCount);
+
+// 画画：用 pointer 事件，手机和电脑都能画
+let drawing = null;
+function cvPos(e){ const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; }
+cv.addEventListener("pointerdown", e => {
+  cv.setPointerCapture(e.pointerId); drawing = cvPos(e);
+  ctx.lineCap = ctx.lineJoin = "round";
+  ctx.globalCompositeOperation = plaza.ed.eraser ? "destination-out" : "source-over";
+  ctx.strokeStyle = plaza.ed.pen; ctx.lineWidth = plaza.ed.eraser ? 28 : 7;
+  ctx.beginPath(); ctx.arc(drawing[0], drawing[1], ctx.lineWidth / 2, 0, Math.PI * 2);
+  ctx.fillStyle = plaza.ed.pen; ctx.fill();
+  if (!plaza.ed.eraser) plaza.ed.drawn = true;
+});
+cv.addEventListener("pointermove", e => {
+  if (!drawing) return;
+  const p = cvPos(e);
+  ctx.beginPath(); ctx.moveTo(drawing[0], drawing[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
+  drawing = p;
+});
+["pointerup","pointercancel","pointerleave"].forEach(ev => cv.addEventListener(ev, () => { drawing = null; }));
+
+async function postNote(){
+  const ed = plaza.ed;
+  const name = $("#ed-name").value.trim();
+  if (!name) return toast(t("needName"));
+  if ([...name].length > 6) return toast(t("nameLong"));
+  const body = {name, color: ed.color};
+  if (ed.kind === "draw"){
+    if (!ed.drawn) return toast(t("needBody"));
+    body.img = cv.toDataURL("image/png");
+    if (body.img.length > 150 * 1024 * 4 / 3) return toast(t("imgBig"));
+  } else {
+    const text = $("#ed-text").value.trim();
+    if (!text) return toast(t("needBody"));
+    if (countWords(text) > 80 || text.length > 400) return toast(t("tooLong"));
+    body.text = text;
+  }
+  localStorage.setItem("tt_name", name);
+  const btn = $("#ed-post"); btn.disabled = true;
+  try {
+    const r = await fetch("/api/notes", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+    if (r.status === 429) toast(t("slowNote"));
+    else if (!r.ok) toast(t("fail"));
+    else {
+      const d = await r.json();
+      plaza.keys[d.note.id] = d.key; localStorage.setItem("tt_keys", JSON.stringify(plaza.keys));
+      plaza.notes.unshift(d.note); plaza.sig = ""; renderWall();
+      $("#ed-text").value = ""; ctx.clearRect(0, 0, cv.width, cv.height); ed.drawn = false;
+      closeEditor(); toast(t("posted")); window.scrollTo(0, 0);
+    }
+  } catch { toast(t("fail")); }
+  btn.disabled = false;
+}
+$("#ed-name").addEventListener("input", e => { const v = [...e.target.value]; if (v.length > 6) e.target.value = v.slice(0, 6).join(""); });
+$("#ed-post").onclick = postNote;
+$("#ed-close").onclick = closeEditor;
+$("#editor").addEventListener("click", e => { if (e.target.id === "editor") closeEditor(); });
+$("#new-note").onclick = openEditor;
+$("#to-plaza").onclick = openPlaza;
+$("#plaza-back").onclick = () => { clearInterval(plaza.timer); closeEditor(); show("home"); refreshStats(); };
+
 // ======================= 通用 =======================
 function $(s){ return document.querySelector(s); }
 function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -486,11 +793,13 @@ function applyLang(){
   if (state.screen === "quiz" && currentQ) renderQuiz();
   if (state.screen === "home") renderHome();
   if (state.screen === "chat") renderChat();
+  if (state.screen === "plaza") renderWall();
+  if (!$("#editor").classList.contains("hidden")) renderEditor();
 }
 $("#lang").onchange = e => { LANG = e.target.value; localStorage.setItem("tt_lang", LANG); applyLang(); };
 function show(id){
   state.screen = id;
-  ["quiz","home","chat"].forEach(s => $("#"+s).classList.toggle("hidden", s !== id));
+  ["quiz","home","chat","plaza"].forEach(s => $("#"+s).classList.toggle("hidden", s !== id));
   applyLang();
 }
 let tt; function toast(s){ const e = $("#toast"); e.textContent = s; e.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => e.classList.remove("show"), 1600); }
