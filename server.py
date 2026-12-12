@@ -47,6 +47,7 @@ MAX_TEXT = 300
 MIN_INTERVAL = 1.0         # 同一 IP 两条消息最短间隔（秒）
 TRIO_MAX = 3
 GRACE = 300                # 断线后保留座位 5 分钟（手机锁屏、切去回个微信、梯子换节点都能接回原来的房间）
+WAIT_GRACE = 20            # 还没开始聊（在等匹配）的人，掉线 20 秒就移出队列，免得别人被配给不在线的人
 AWAY_AFTER = 8             # 断线超过几秒才告诉对方「TA 网络不稳」（一两秒的抖动不打扰对方）
 
 lock = threading.Lock()
@@ -325,10 +326,19 @@ def send_all(targets, event, data):
         c.send(event, data)
 
 
+def is_live(c):
+    """真的连着（或者刚刚还在）。掉线的人不参与匹配，也不算进在线人数。"""
+    return not c.gone and (c.streams > 0 or time.time() - c.last_seen < 2)
+
+
+def in_conversation(c):
+    return bool(c.peers) and len(c.peers) >= 2
+
+
 def stats():
-    return {"duo": len(duo_waiting),
-            "trio": sum(len(s) for s in trio_rooms.values()),
-            "trioWaiting": sum(1 for s in trio_rooms.values() if len(s) < TRIO_MAX)}
+    return {"duo": sum(1 for c in duo_waiting if is_live(c)),
+            "trio": sum(1 for s in trio_rooms.values() for c in s if is_live(c)),
+            "trioWaiting": sum(1 for s in trio_rooms.values() if len(s) < TRIO_MAX and any(is_live(c) for c in s))}
 
 
 def push_stats():
@@ -339,8 +349,9 @@ def join(c: Client):
     """在锁内调用：把连接放进对应房间 / 匹配队列。"""
     c.send("hello", {"pid": c.pid, "me": c.public()})
     if c.mode == "duo":
-        if duo_waiting:
-            other = duo_waiting.pop(0)
+        other = next((x for x in duo_waiting if is_live(x)), None)   # 只和真正连着的人配对
+        if other:
+            duo_waiting.remove(other)
             rid = uuid.uuid4().hex[:8]
             pair = {c, other}
             for x in pair:
@@ -351,7 +362,9 @@ def join(c: Client):
             c.send("waiting", {})
     else:  # trio
         # 优先加入正在等人的房间（只有 1 人的先补，凑齐 2 人就能开聊）
-        candidates = sorted((s for s in trio_rooms.values() if len(s) < TRIO_MAX), key=len)
+        # 房间里至少要有一个真正连着的人，才往里放（不然就是对着空气聊天）
+        candidates = sorted((s for s in trio_rooms.values()
+                             if len(s) < TRIO_MAX and any(is_live(x) for x in s)), key=len)
         target = None
         for s in candidates:
             if len(s) == 1:
@@ -406,7 +419,7 @@ def reaper():
                 if c.gone or c.streams > 0:
                     continue
                 idle = now - c.last_seen
-                if idle > GRACE:
+                if idle > (GRACE if in_conversation(c) else WAIT_GRACE):
                     counters["seat_timeout"] += 1
                     c.gone = True
                     leave(c)
