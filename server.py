@@ -44,6 +44,7 @@ MEMBERS = ["hyunsuk", "jihoon", "yoshi", "junkyu", "jaehyuk", "asahi",
 MAX_TEXT = 300
 MIN_INTERVAL = 1.0         # 同一 IP 两条消息最短间隔（秒）
 TRIO_MAX = 3
+GRACE = 25                 # 断线后保留座位多少秒（手机切 App、网络抖一下都能接回原来的房间）
 
 lock = threading.Lock()
 clients = {}                                   # cid -> Client（所有在线连接）
@@ -286,13 +287,21 @@ class Client:
         self.room = None                       # 房间 id
         self.peers = None                      # duo/trio: 同房间成员 set
         self.q = queue.Queue(maxsize=500)
+        self.gen = 0                           # 第几条连接（重连时 +1，旧连接自动退出）
+        self.attached = True
+        self.gone = False
+        self.recent = []                       # 最近的聊天消息，重连时补发（网页会自动去重）
 
     def public(self):
         return {"pid": self.pid, "bias": self.bias, "region": self.region}   # 不再把 IP 发给任何人
 
     def send(self, event, data):
+        chunk = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+        if event == "msg":
+            now = time.time()
+            self.recent = [x for x in self.recent if now - x[0] < 90][-50:] + [(now, chunk)]
         try:
-            self.q.put_nowait(f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n")
+            self.q.put_nowait(chunk)
         except queue.Full:
             pass
 
@@ -352,8 +361,18 @@ def join(c: Client):
             c.send("waiting", {})
 
 
+def finalize(c: Client, gen=None):
+    """断线超过 GRACE 秒还没接回来，才真正离开房间。"""
+    with lock:
+        if c.gone or (gen is not None and (c.attached or c.gen != gen)):
+            return
+        c.gone = True
+        leave(c)
+        push_stats()
+
+
 def leave(c: Client):
-    """在锁内调用：连接断开时清理。"""
+    """在锁内调用：真正离开房间时清理。"""
     clients.pop(c.cid, None)
     if c.mode == "duo":
         if c in duo_waiting:
@@ -470,6 +489,7 @@ class Handler(BaseHTTPRequestHandler):
         routes = {"/api/send": (self.post_send, 4096),
                   "/api/notes": (self.post_note, POST_BODY_MAX),
                   "/api/like": (self.post_like, 1024),
+                  "/api/leave": (self.post_leave, 1024),
                   "/api/notes/delete": (self.post_delete, 1024)}
         if path not in routes:
             return self.send_json(404, {"error": "not found"})
@@ -545,6 +565,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(200, {"ok": True})
 
     # ---- 聊天 ----
+    def post_leave(self, data):
+        """点返回 / 换一个 / 关掉页面时主动离开，对方马上就能知道。"""
+        with lock:
+            c = clients.get(str(data.get("cid", "")))
+        if c:
+            finalize(c)
+        self.send_json(200, {"ok": True})
+
     def post_send(self, data):
         text = str(data.get("text", "")).strip()[:MAX_TEXT]
         ip = self.client_ip()
@@ -573,7 +601,27 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": "bad request"})
 
         ip = self.client_ip()
-        c = Client(ip, lookup_region(ip, self.headers), bias, mode)
+        resume = (qs.get("resume") or [""])[0]
+        with lock:
+            old = clients.get(resume) if resume else None
+            if old and (old.gone or old.mode != mode):
+                old = None
+            if old:   # 接回原来的座位
+                old.gen += 1
+                old.attached = True
+                old.ip = ip            # 手机从 Wi-Fi 换到流量 IP 会变，用新的
+                try:
+                    old.q.put_nowait(("wake", old.gen - 1))   # 叫醒旧连接让它退出
+                except queue.Full:
+                    pass
+        if resume and not old:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(b"event: expired\ndata: {}\n\n")
+            return
+        c = old or Client(ip, lookup_region(ip, self.headers), bias, mode)
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -583,24 +631,48 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
         with lock:
-            clients[c.cid] = c
-            c.send("auth", {"cid": c.cid})
-            join(c)
-            push_stats()
+            my_gen = c.gen
+            if old:
+                c.send("resumed", {})
+                now = time.time()
+                for ts, chunk in c.recent:     # 断线那一下可能丢的消息，补发一遍
+                    if now - ts < 90:
+                        try:
+                            c.q.put_nowait(chunk)
+                        except queue.Full:
+                            break
+            else:
+                clients[c.cid] = c
+                c.send("auth", {"cid": c.cid})
+                join(c)
+                push_stats()
         try:
-            while True:
+            self.wfile.write(b": open\n\n")
+            self.wfile.flush()
+            while c.gen == my_gen and not c.gone:
                 try:
-                    chunk = c.q.get(timeout=15)
+                    chunk = c.q.get(timeout=10)
                 except queue.Empty:
                     chunk = ": ping\n\n"   # 心跳，顺便检测断线
+                if isinstance(chunk, tuple):  # 叫醒信号：是给旧连接的
+                    if chunk[1] == my_gen:
+                        break
+                    continue
+                if c.gen != my_gen:           # 已经有新连接了，消息放回去给它
+                    try:
+                        c.q.put_nowait(chunk)
+                    except queue.Full:
+                        pass
+                    break
                 self.wfile.write(chunk.encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):
             pass
         finally:
             with lock:
-                leave(c)
-                push_stats()
+                if c.gen == my_gen and not c.gone:
+                    c.attached = False
+                    threading.Timer(GRACE, finalize, args=(c, my_gen)).start()
 
 
 class Server(ThreadingHTTPServer):
