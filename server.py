@@ -44,7 +44,7 @@ MEMBERS = ["hyunsuk", "jihoon", "yoshi", "junkyu", "jaehyuk", "asahi",
 MAX_TEXT = 300
 MIN_INTERVAL = 1.0         # 同一 IP 两条消息最短间隔（秒）
 TRIO_MAX = 3
-GRACE = 25                 # 断线后保留座位多少秒（手机切 App、网络抖一下都能接回原来的房间）
+GRACE = 120                # 断线后保留座位多少秒（手机锁屏、切 App、梯子换节点都能接回原来的房间）
 
 lock = threading.Lock()
 clients = {}                                   # cid -> Client（所有在线连接）
@@ -575,19 +575,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_send(self, data):
         text = str(data.get("text", "")).strip()[:MAX_TEXT]
-        ip = self.client_ip()
         now = time.time()
         with lock:
+            # 只认随机身份码 cid（128 位，猜不到）。不再核对 IP：挂梯子的人每个请求的 IP 可能都不一样
             c = clients.get(str(data.get("cid", "")))
-            if not c or c.ip != ip or not text:
+            if not c or c.gone or not text:
                 return self.send_json(400, {"error": "bad request"})
             if c.peers and len(c.peers) >= 2:
                 targets = c.peers
             else:
                 return self.send_json(409, {"error": "no partner"})
-            if now - last_sent.get(ip, 0) < MIN_INTERVAL:
+            if now - last_sent.get(c.cid, 0) < MIN_INTERVAL:
                 return self.send_json(429, {"error": "slow down"})
-            last_sent[ip] = now
+            last_sent[c.cid] = now
             if len(last_sent) > 50000:
                 last_sent.clear()
             msg = dict(c.public(), id=uuid.uuid4().hex[:12], text=text, ts=int(now * 1000))
@@ -634,6 +634,8 @@ class Handler(BaseHTTPRequestHandler):
             my_gen = c.gen
             if old:
                 c.send("resumed", {})
+                if c.peers:
+                    send_all(c.peers - {c}, "back", {"member": c.public()})
                 now = time.time()
                 for ts, chunk in c.recent:     # 断线那一下可能丢的消息，补发一遍
                     if now - ts < 90:
@@ -672,6 +674,8 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 if c.gen == my_gen and not c.gone:
                     c.attached = False
+                    if c.peers:      # 告诉对方：TA 网络不稳，先别走
+                        send_all(c.peers - {c}, "away", {"member": c.public()})
                     threading.Timer(GRACE, finalize, args=(c, my_gen)).start()
 
 
