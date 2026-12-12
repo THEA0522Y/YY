@@ -13,6 +13,8 @@
                      才会从 X-Forwarded-For / CF-IPCountry 读取真实 IP 和地区
   GEO_LOOKUP=0       关闭 ip-api.com 地区查询（关闭后只能依赖 CF-IPCountry 头）
   DATA_FILE=...      广场便签保存位置（默认 notes.json，和 server.py 同目录）
+  UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN
+                     填了就把便签存到 Upstash Redis（免费云数据库），服务器重启、重新部署都不会丢
 """
 import base64
 import hashlib
@@ -83,23 +85,100 @@ def note_public(n, viewer):
     return d
 
 
+# ---- 便签存储：有 Upstash 就存云端，否则存本地文件 ----
+REDIS_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").strip().rstrip("/")
+REDIS_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "").strip()
+USE_REDIS = bool(REDIS_URL and REDIS_TOKEN)
+redis_ok = False                 # 启动时读取成功才允许写，避免读失败时把云端数据覆盖成空的
+redis_jobs = queue.Queue()
+K_META, K_NOTE = "tme:meta", "tme:n:"
+
+
+def redis_pipeline(cmds):
+    req = urllib.request.Request(REDIS_URL + "/pipeline", json.dumps(cmds).encode(),
+                                 {"Authorization": "Bearer " + REDIS_TOKEN,
+                                  "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        out = json.loads(r.read())
+    for x in out:
+        if x.get("error"):
+            raise RuntimeError(x["error"])
+    return [x.get("result") for x in out]
+
+
+def redis_writer():
+    """后台线程：按顺序把改动写到 Upstash，失败会重试，不卡住网页。"""
+    while True:
+        cmds = redis_jobs.get()
+        for attempt in range(5):
+            try:
+                redis_pipeline(cmds)
+                break
+            except Exception as e:
+                print("Upstash 写入失败，重试中：", e, flush=True)
+                time.sleep(2 * (attempt + 1))
+
+
+def note_dump(n):
+    return json.dumps(dict(n, likers=sorted(n["likers"])), ensure_ascii=False)
+
+
+def add_loaded(raw_notes):
+    for n in raw_notes[:NOTES_MAX]:
+        n["likers"] = set(n.get("likers", []))
+        n["likes"] = len(n["likers"])
+        notes.append(n)
+
+
 def load_notes():
-    global SALT
+    global SALT, redis_ok
+    if USE_REDIS:
+        for attempt in range(6):
+            try:
+                meta = redis_pipeline([["GET", K_META]])[0]
+                if meta:
+                    meta = json.loads(meta)
+                    SALT = meta.get("salt") or SALT
+                    ids = meta.get("ids", [])[:NOTES_MAX]
+                    loaded = []
+                    for i in range(0, len(ids), 40):     # 分批读，单次响应不会太大
+                        chunk = ids[i:i + 40]
+                        for v in redis_pipeline([["MGET"] + [K_NOTE + x for x in chunk]])[0]:
+                            if v:
+                                loaded.append(json.loads(v))
+                    add_loaded(loaded)
+                redis_ok = True
+                threading.Thread(target=redis_writer, daemon=True).start()
+                print(f"已连接 Upstash，读取到 {len(notes)} 张便签", flush=True)
+                return
+            except Exception as e:
+                print("连接 Upstash 失败，重试中：", e, flush=True)
+                time.sleep(3)
+        print("⚠️ 连不上 Upstash：这次运行的便签只存在内存里，重启会丢失", flush=True)
+        return
     try:
         with open(DATA_FILE, encoding="utf-8") as f:
             data = json.load(f)
         SALT = data.get("salt") or SALT
-        for n in data.get("notes", [])[:NOTES_MAX]:
-            n["likers"] = set(n.get("likers", []))
-            n["likes"] = len(n["likers"])
-            notes.append(n)
+        add_loaded(data.get("notes", []))
     except (FileNotFoundError, ValueError, OSError):
         pass
 
 
-def save_notes():
-    """在锁内调用。先写临时文件再改名，避免写到一半坏掉。"""
-    try:
+def save_notes(changed=(), removed=(), index=False):
+    """在锁内调用。changed：有改动的便签；removed：删掉的便签 id；index：便签列表有变化。"""
+    if USE_REDIS:
+        if not redis_ok:
+            return
+        cmds = [["SET", K_NOTE + n["id"], note_dump(n)] for n in changed]
+        if removed:
+            cmds.append(["DEL"] + [K_NOTE + x for x in removed])
+        if index:
+            cmds.append(["SET", K_META, json.dumps({"salt": SALT, "ids": [n["id"] for n in notes]})])
+        if cmds:
+            redis_jobs.put(cmds)
+        return
+    try:   # 本地文件：先写临时文件再改名，避免写到一半坏掉
         tmp = DATA_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"salt": SALT, "notes": [dict(n, likers=sorted(n["likers"])) for n in notes]},
@@ -373,8 +452,9 @@ class Handler(BaseHTTPRequestHandler):
                  "text": text, "img": img, "region": region, "ts": int(now * 1000),
                  "likes": 0, "likers": set()}
             notes.insert(0, n)
+            dropped = [x["id"] for x in notes[NOTES_MAX:]]
             del notes[NOTES_MAX:]
-            save_notes()
+            save_notes(changed=[n], removed=dropped, index=True)
             out = note_public(n, ip_key(ip))
         self.send_json(200, {"note": out, "key": n["key"]})
 
@@ -389,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 n["likers"].add(viewer)
             n["likes"] = len(n["likers"])
-            save_notes()
+            save_notes(changed=[n])
             self.send_json(200, {"likes": n["likes"], "liked": viewer in n["likers"]})
 
     def post_delete(self, data):
@@ -398,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
             if not n or not data.get("key") or data.get("key") != n.get("key"):
                 return self.send_json(403, {"error": "forbidden"})
             notes.remove(n)
-            save_notes()
+            save_notes(removed=[n["id"]], index=True)
         self.send_json(200, {"ok": True})
 
     # ---- 聊天 ----
