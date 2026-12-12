@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 PORT = int(os.environ.get("PORT", "8000"))
 TRUST_PROXY = os.environ.get("TRUST_PROXY") == "1"
+PROXY_HOPS = max(1, int(os.environ.get("PROXY_HOPS", "1")))   # 没有 CF-Connecting-IP 时，从 X-Forwarded-For 右边数第几项是真实 IP
 GEO_LOOKUP = os.environ.get("GEO_LOOKUP", "1") != "0"
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
@@ -204,9 +205,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def client_ip(self):
         if TRUST_PROXY:
-            fwd = self.headers.get("X-Forwarded-For")
+            # Render 前面是 Cloudflare：CF-Connecting-IP 由 Cloudflare 填写，用户伪造的会被覆盖。
+            # X-Forwarded-For 的第一项是用户自己可以随便写的，不能用来显示身份。
+            cf = (self.headers.get("CF-Connecting-IP") or "").strip()
+            if cf:
+                return cf
+            fwd = [p.strip() for p in (self.headers.get("X-Forwarded-For") or "").split(",") if p.strip()]
             if fwd:
-                return fwd.split(",")[0].strip()
+                return fwd[-PROXY_HOPS] if len(fwd) >= PROXY_HOPS else fwd[0]
         ip = self.client_address[0]
         return ip[7:] if ip.startswith("::ffff:") else ip
 

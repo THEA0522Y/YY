@@ -263,9 +263,17 @@ function t(key, p = {}){
   for (const k in p) s = s.replace(`{${k}}`, p[k]);
   return s;
 }
+// 地区一律用英文名称显示（不用国旗），无论界面是什么语言
+const REGION_EN = {
+  CN:"Mainland China", HK:"Hong Kong", MO:"Macau", TW:"Taiwan", LOCAL:"Local", XX:"Unknown",
+  KR:"South Korea", JP:"Japan", US:"United States", SG:"Singapore", MY:"Malaysia", TH:"Thailand",
+  PH:"Philippines", ID:"Indonesia", VN:"Vietnam", GB:"United Kingdom", CA:"Canada", AU:"Australia",
+};
+let regionFmt = null;
+try { regionFmt = new Intl.DisplayNames(["en"], {type:"region"}); } catch {}
 function regionName(code){
-  if (["CN","HK","MO","TW","LOCAL","XX"].includes(code)) return t(code);
-  try { return new Intl.DisplayNames([HTML_LANG[LANG]], {type:"region"}).of(code); } catch { return code; }
+  if (REGION_EN[code]) return REGION_EN[code];
+  try { return regionFmt ? regionFmt.of(code) : code; } catch { return code; }
 }
 
 // ======================= 数据 =======================
