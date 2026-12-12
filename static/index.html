@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TME TALK</title>
+<style>
+  :root{
+    --blue:#3d8bfd; --blue-d:#1f6fe0; --sky:#e8f2ff; --ink:#18202c; --sub:#6b7686;
+    --line:#e6ebf2; --bg:#f4f7fb; --card:#fff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","PingFang TC","Hiragino Sans","Apple SD Gothic Neo","Noto Sans CJK SC",sans-serif;
+       background:var(--bg);color:var(--ink);-webkit-font-smoothing:antialiased}
+  button{font:inherit;cursor:pointer;border:none;background:none;color:inherit}
+  .hidden{display:none!important}
+
+  .lang{position:fixed;top:12px;right:12px;z-index:5;display:flex;align-items:center;gap:4px;background:#fff;
+        border:1px solid var(--line);border-radius:999px;padding:4px 6px 4px 10px;font-size:13px;box-shadow:0 2px 8px rgba(30,60,110,.06)}
+  .lang select{border:none;background:none;font:inherit;outline:none;cursor:pointer}
+  #chat:not(.hidden) ~ .lang{display:none}
+
+  .screen{min-height:100%;display:flex;align-items:center;justify-content:center;padding:56px 16px 24px}
+  .card{width:100%;max-width:440px;background:var(--card);border-radius:22px;padding:28px 24px;box-shadow:0 8px 30px rgba(30,60,110,.08)}
+  .eyebrow{font-size:12px;font-weight:600;color:var(--blue)}
+  h1{font-size:24px;line-height:1.3;margin:6px 0 8px;white-space:pre-line}
+  h2{font-size:19px;margin:6px 0 18px}
+  .desc{font-size:14px;color:var(--sub);line-height:1.6;white-space:pre-line}
+  .label{font-size:13px;font-weight:600;margin:22px 0 10px}
+  .label small{font-weight:400;color:var(--sub);margin-left:4px}
+
+  /* quiz */
+  .opt{display:block;width:100%;text-align:left;padding:14px 16px;margin-bottom:10px;border:1px solid var(--line);border-radius:12px;font-size:15px;transition:.15s}
+  .opt:hover{border-color:var(--blue);background:var(--sky)}
+  .opt.wrong{border-color:#f25c5c;background:#fff1f1;animation:shake .35s}
+  @keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+  .hint{font-size:12px;color:#f25c5c;min-height:16px;margin-top:4px}
+
+  /* home */
+  .logo{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;color:var(--blue)}
+  .logo i{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,#7cc0ff,#3d8bfd)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{padding:8px 14px;border-radius:999px;border:1px solid var(--line);font-size:14px;background:#fff;transition:.15s}
+  .chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+  .modes{display:flex;flex-direction:column;gap:10px}
+  .mode{display:flex;align-items:center;gap:12px;padding:14px 16px;border:1px solid var(--line);border-radius:14px;text-align:left;transition:.15s}
+  .mode .ic{width:40px;height:40px;border-radius:12px;background:var(--sky);display:flex;align-items:center;justify-content:center;font-size:19px;flex-shrink:0}
+  .mode .tx{flex:1}
+  .mode b{display:block;font-size:15px}
+  .mode span{font-size:12px;color:var(--sub)}
+  .mode em{font-style:normal;font-size:12px;color:var(--blue);white-space:nowrap}
+  .mode.on{border-color:var(--blue);background:var(--sky)}
+  .mode.on .ic{background:#fff}
+  .rooms{display:flex;flex-wrap:wrap;gap:8px}
+  .primary{width:100%;margin-top:24px;padding:15px;border-radius:14px;background:var(--blue);color:#fff;font-weight:700;font-size:16px}
+  .primary:disabled{background:#b9cff3;cursor:not-allowed}
+  .note{font-size:12px;color:var(--sub);line-height:1.6;margin-top:14px;white-space:pre-line}
+
+  /* chat */
+  #chat{height:100%;display:flex;flex-direction:column;max-width:720px;margin:0 auto;background:#fff}
+  .top{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .back{width:34px;height:34px;border-radius:10px;font-size:22px;color:var(--sub)}
+  .back:hover{background:var(--bg)}
+  .top .t{flex:1;min-width:0}
+  .top .t b{font-size:16px}
+  .top .t div{font-size:12px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#2ecc71;margin-right:4px;vertical-align:1px}
+  .next{padding:7px 12px;border-radius:999px;background:var(--sky);color:var(--blue-d);font-size:13px;font-weight:600;white-space:nowrap}
+  .tabs{display:flex;gap:6px;padding:10px 14px;border-bottom:1px solid var(--line);overflow-x:auto}
+  .tab{padding:6px 12px;border-radius:999px;font-size:13px;background:var(--bg);white-space:nowrap}
+  .tab span{color:var(--sub);font-size:11px;margin-left:4px}
+  .tab.on{background:var(--ink);color:#fff}
+  .tab.on span{color:#aab4c3}
+  .members{display:flex;gap:6px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap;font-size:12px;color:var(--sub)}
+  .member{display:flex;align-items:center;gap:5px;background:var(--bg);border-radius:999px;padding:4px 10px 4px 4px}
+  #list{flex:1;overflow-y:auto;padding:16px 14px;background:var(--bg)}
+  .sys{text-align:center;font-size:12px;color:var(--sub);margin:6px 0 14px}
+  .wait{display:flex;flex-direction:column;align-items:center;gap:14px;margin-top:22vh;color:var(--sub);font-size:14px}
+  .spin{width:34px;height:34px;border-radius:50%;border:3px solid var(--sky);border-top-color:var(--blue);animation:rot 1s linear infinite}
+  @keyframes rot{to{transform:rotate(360deg)}}
+  .again{margin:4px auto 14px;display:block;padding:9px 18px;border-radius:999px;background:var(--blue);color:#fff;font-size:14px;font-weight:600}
+  .msg{display:flex;flex-direction:column;align-items:flex-start;margin-bottom:12px}
+  .meta{display:flex;align-items:center;gap:6px;font-size:12px;margin:0 4px 4px;color:#8a94a3}
+  .tag{font-size:11px;padding:1px 8px;border-radius:999px;color:#fff;font-weight:600}
+  .row{display:flex;align-items:flex-end;gap:6px;max-width:85%}
+  .bubble{background:#fff;padding:9px 13px;border-radius:4px 16px 16px 16px;font-size:15px;line-height:1.5;white-space:pre-wrap;word-break:break-word;box-shadow:0 1px 2px rgba(0,0,0,.04)}
+  .time{font-size:11px;color:#a5aebb;flex-shrink:0}
+  .msg.mine{align-items:flex-end}
+  .msg.mine .row{flex-direction:row-reverse}
+  .msg.mine .bubble{background:var(--blue);color:#fff;border-radius:16px 4px 16px 16px}
+  .composer{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:#fff}
+  .composer textarea{flex:1;resize:none;border:1px solid var(--line);border-radius:14px;padding:11px 13px;font:inherit;font-size:15px;max-height:110px;outline:none;background:#fafcff}
+  .composer textarea:focus{border-color:var(--blue);background:#fff}
+  .composer textarea:disabled{background:var(--bg)}
+  .send{padding:0 18px;border-radius:14px;background:var(--blue);color:#fff;font-weight:700;white-space:nowrap}
+  .send:disabled{background:#b9cff3}
+  .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(24,32,44,.9);color:#fff;font-size:13px;padding:8px 14px;border-radius:999px;opacity:0;transition:.2s;pointer-events:none}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<section id="quiz" class="screen hidden">
+  <div class="card">
+    <div class="eyebrow" data-t="quizEyebrow"></div>
+    <h2 id="q-title"></h2>
+    <div id="q-opts"></div>
+    <div class="hint" id="q-hint"></div>
+  </div>
+</section>
+
+<section id="home" class="screen hidden">
+  <div class="card">
+    <div class="logo"><i></i>TME TALK</div>
+    <h1 data-t="title"></h1>
+    <p class="desc" data-t="desc"></p>
+
+    <div class="label"><span data-t="myBias"></span><small data-t="myBiasSub"></small></div>
+    <div class="chips" id="bias-chips"></div>
+
+    <div class="label" data-t="chooseMode"></div>
+    <div class="modes" id="modes"></div>
+
+    <div id="room-pick">
+      <div class="label" data-t="chooseRoom"></div>
+      <div class="rooms" id="rooms"></div>
+    </div>
+
+    <button class="primary" id="start" data-t="start" disabled></button>
+    <p class="note" data-t="note"></p>
+  </div>
+</section>
+
+<section id="chat" class="hidden">
+  <div class="top">
+    <button class="back" id="back">‹</button>
+    <div class="t"><b id="c-title"></b><div id="c-sub"></div></div>
+    <button class="next hidden" id="next" data-t="next"></button>
+  </div>
+  <div class="tabs" id="tabs"></div>
+  <div class="members" id="members"></div>
+  <div id="list"></div>
+  <div class="composer">
+    <textarea id="input" rows="1" maxlength="300"></textarea>
+    <button class="send" id="send" data-t="send"></button>
+  </div>
+</section>
+
+<label class="lang">🌐
+  <select id="lang">
+    <option value="zh-Hans">简体中文</option>
+    <option value="zh-Hant">繁體中文</option>
+    <option value="en">English</option>
+    <option value="ja">日本語</option>
+    <option value="ko">한국어</option>
+  </select>
+</label>
+<div class="toast" id="toast"></div>
+
+<script>
+// ======================= 文案 =======================
+const I18N = {
+  "zh-Hans": {
+    quizEyebrow:"进入前的 TME 认证", wrong:"答错了，换一题试试～",
+    qMember:"下面谁不是 TREASURE 的成员？", qFandom:"TREASURE 的粉丝名是？", qDebut:"TREASURE 是哪一年出道的？", year:"{y} 年",
+    title:"和全世界的 TME\n一起聊天吧", desc:"不用注册、不用登录，选好本命就能开聊。\n聊天内容不会保存。",
+    myBias:"我的本命", myBiasSub:"(大家都能看到)", chooseMode:"怎么聊？", chooseRoom:"选择房间",
+    openT:"开放聊天", openS:"和所有 TME 在一个房间聊", duoT:"1V1 随机聊", duoS:"随机和一位 TME 一对一",
+    trioT:"三人小房间", trioS:"随机和最多 2 位 TME 一起聊",
+    online:"{n} 人在线", waiting:"{n} 人在等", inRoom:"{n}/3 人", start:"开始聊天",
+    note:"粉丝自制的非官方页面，与 YG Entertainment 及 TREASURE 无关。\n聊天时会显示每个人的地区和 IP 前两段（如 121.134），用来区分发言者。请友好聊天，不要发布个人信息。",
+    global:"全球", openChat:"开放聊天", myIp:"我：{who}",
+    searching:"正在寻找 TME…", searchingTrio:"正在等其他 TME 加入…",
+    matched:"已连上！打个招呼吧 👋", joined:"{who} 加入了", left:"{who} 离开了",
+    ended:"对方离开了聊天", disconnected:"连接断开了", next:"换一个", again:"重新匹配",
+    empty:"还没有人说话，来打个招呼吧 👋", recent:"— 以下是最近的聊天 —",
+    ph:"说点什么…", phWait:"等人进来就能聊天啦", send:"发送", slow:"发太快啦，歇一秒～", fail:"发送失败",
+    CN:"中国大陆", HK:"香港", MO:"澳门", TW:"台湾", LOCAL:"本机", XX:"未知地区",
+  },
+  "zh-Hant": {
+    quizEyebrow:"進入前的 TME 認證", wrong:"答錯了，換一題試試～",
+    qMember:"下面誰不是 TREASURE 的成員？", qFandom:"TREASURE 的粉絲名是？", qDebut:"TREASURE 是哪一年出道的？", year:"{y} 年",
+    title:"和全世界的 TME\n一起聊天吧", desc:"不用註冊、不用登入，選好本命就能開聊。\n聊天內容不會保存。",
+    myBias:"我的本命", myBiasSub:"(大家都看得到)", chooseMode:"怎麼聊？", chooseRoom:"選擇房間",
+    openT:"開放聊天", openS:"和所有 TME 在同一個房間聊", duoT:"1V1 隨機聊", duoS:"隨機和一位 TME 一對一",
+    trioT:"三人小房間", trioS:"隨機和最多 2 位 TME 一起聊",
+    online:"{n} 人在線", waiting:"{n} 人在等", inRoom:"{n}/3 人", start:"開始聊天",
+    note:"粉絲自製的非官方頁面，與 YG Entertainment 及 TREASURE 無關。\n聊天時會顯示每個人的地區和 IP 前兩段（如 121.134），用來區分發言者。請友善聊天，不要公開個人資料。",
+    global:"全球", openChat:"開放聊天", myIp:"我：{who}",
+    searching:"正在尋找 TME…", searchingTrio:"正在等其他 TME 加入…",
+    matched:"已連上！打個招呼吧 👋", joined:"{who} 加入了", left:"{who} 離開了",
+    ended:"對方離開了聊天", disconnected:"連線中斷了", next:"換一個", again:"重新配對",
+    empty:"還沒有人說話，來打個招呼吧 👋", recent:"— 以下是最近的聊天 —",
+    ph:"說點什麼…", phWait:"等人進來就能聊天囉", send:"傳送", slow:"太快了，休息一秒～", fail:"傳送失敗",
+    CN:"中國大陸", HK:"香港", MO:"澳門", TW:"台灣", LOCAL:"本機", XX:"未知地區",
+  },
+  en: {
+    quizEyebrow:"TME check before entering", wrong:"Not quite — try another one!",
+    qMember:"Who is NOT a member of TREASURE?", qFandom:"What is TREASURE's fandom name?", qDebut:"What year did TREASURE debut?", year:"{y}",
+    title:"Chat with TMEs\nall over the world", desc:"No sign-up, no login — just pick your bias and go.\nChats are not saved.",
+    myBias:"My bias", myBiasSub:"(visible to others)", chooseMode:"How do you want to chat?", chooseRoom:"Pick a room",
+    openT:"Open chat", openS:"One room with every TME", duoT:"Random 1:1", duoS:"Match with one random TME",
+    trioT:"Room of three", trioS:"Chat with up to 2 random TMEs",
+    online:"{n} online", waiting:"{n} waiting", inRoom:"{n}/3", start:"Start chatting",
+    note:"Unofficial fan-made page, not affiliated with YG Entertainment or TREASURE.\nEach person's region and the first half of their IP (e.g. 121.134) are shown to tell people apart. Be kind and don't share personal info.",
+    global:"Global", openChat:"Open chat", myIp:"Me: {who}",
+    searching:"Looking for a TME…", searchingTrio:"Waiting for other TMEs to join…",
+    matched:"Connected! Say hi 👋", joined:"{who} joined", left:"{who} left",
+    ended:"Your partner left the chat", disconnected:"Disconnected", next:"Next", again:"Match again",
+    empty:"No one has said anything yet — say hi 👋", recent:"— Recent messages —",
+    ph:"Say something…", phWait:"You can chat once someone joins", send:"Send", slow:"Too fast — wait a second", fail:"Failed to send",
+    CN:"Mainland China", HK:"Hong Kong", MO:"Macau", TW:"Taiwan", LOCAL:"Local", XX:"Unknown",
+  },
+  ja: {
+    quizEyebrow:"入室前の TME 認証", wrong:"残念！別の問題に挑戦～",
+    qMember:"TREASUREのメンバーではないのは？", qFandom:"TREASUREのファンの名前は？", qDebut:"TREASUREがデビューした年は？", year:"{y}年",
+    title:"世界中の TME と\nおしゃべりしよう", desc:"登録もログインも不要。推しを選ぶだけで始められます。\nチャットは保存されません。",
+    myBias:"私の推し", myBiasSub:"(みんなに表示されます)", chooseMode:"チャットの種類", chooseRoom:"ルームを選ぶ",
+    openT:"オープンチャット", openS:"すべての TME と同じルームで", duoT:"ランダム 1対1", duoS:"ランダムな TME と1対1",
+    trioT:"3人ルーム", trioS:"最大2人の TME とランダムで",
+    online:"{n}人オンライン", waiting:"{n}人待機中", inRoom:"{n}/3人", start:"チャットを始める",
+    note:"ファンが作った非公式ページです。YG Entertainment および TREASURE とは関係ありません。\n発言者を区別するため、地域と IP の前半（例：121.134）が表示されます。個人情報は書き込まないでください。",
+    global:"グローバル", openChat:"オープンチャット", myIp:"自分：{who}",
+    searching:"TME を探しています…", searchingTrio:"ほかの TME の参加を待っています…",
+    matched:"つながりました！あいさつしよう 👋", joined:"{who} が参加しました", left:"{who} が退出しました",
+    ended:"相手が退出しました", disconnected:"接続が切れました", next:"次へ", again:"もう一度マッチ",
+    empty:"まだ誰も話していません。あいさつしよう 👋", recent:"— 最近のメッセージ —",
+    ph:"メッセージを入力…", phWait:"誰かが来たら話せます", send:"送信", slow:"速すぎます。少し待ってね", fail:"送信できませんでした",
+    CN:"中国本土", HK:"香港", MO:"マカオ", TW:"台湾", LOCAL:"ローカル", XX:"不明",
+  },
+  ko: {
+    quizEyebrow:"입장 전 TME 인증", wrong:"틀렸어요, 다른 문제로 다시!",
+    qMember:"다음 중 TREASURE 멤버가 아닌 사람은?", qFandom:"TREASURE 팬덤 이름은?", qDebut:"TREASURE가 데뷔한 해는?", year:"{y}년",
+    title:"전 세계 TME와\n함께 수다 떨어요", desc:"가입도 로그인도 필요 없어요. 최애만 고르면 바로 시작!\n대화 내용은 저장되지 않아요.",
+    myBias:"나의 최애", myBiasSub:"(다른 사람에게 보여요)", chooseMode:"채팅 방식", chooseRoom:"방 선택",
+    openT:"오픈 채팅", openS:"모든 TME와 한 방에서", duoT:"랜덤 1:1", duoS:"랜덤 TME 한 명과 1:1",
+    trioT:"3인 채팅방", trioS:"랜덤 TME 최대 2명과 함께",
+    online:"{n}명 접속 중", waiting:"{n}명 대기 중", inRoom:"{n}/3명", start:"채팅 시작",
+    note:"팬이 만든 비공식 페이지로, YG Entertainment 및 TREASURE와 관련이 없습니다.\n발언자 구분을 위해 지역과 IP 앞자리(예: 121.134)가 표시됩니다. 개인정보는 올리지 마세요.",
+    global:"글로벌", openChat:"오픈 채팅", myIp:"나: {who}",
+    searching:"TME를 찾는 중…", searchingTrio:"다른 TME를 기다리는 중…",
+    matched:"연결됐어요! 인사해 보세요 👋", joined:"{who} 님이 들어왔어요", left:"{who} 님이 나갔어요",
+    ended:"상대방이 채팅을 나갔어요", disconnected:"연결이 끊겼어요", next:"다음", again:"다시 매칭",
+    empty:"아직 아무도 말하지 않았어요. 먼저 인사해 보세요 👋", recent:"— 최근 대화 —",
+    ph:"메시지 입력…", phWait:"누군가 들어오면 대화할 수 있어요", send:"전송", slow:"너무 빨라요, 잠깐만요", fail:"전송 실패",
+    CN:"중국 본토", HK:"홍콩", MO:"마카오", TW:"대만", LOCAL:"로컬", XX:"알 수 없음",
+  },
+};
+const HTML_LANG = {"zh-Hans":"zh-CN","zh-Hant":"zh-TW",en:"en",ja:"ja",ko:"ko"};
+
+function detectLang(){
+  const saved = localStorage.getItem("tt_lang"); if (I18N[saved]) return saved;
+  const n = (navigator.language || "en").toLowerCase();
+  if (n.startsWith("zh")) return /tw|hk|mo|hant/.test(n) ? "zh-Hant" : "zh-Hans";
+  if (n.startsWith("ja")) return "ja";
+  if (n.startsWith("ko")) return "ko";
+  return "en";
+}
+let LANG = detectLang();
+function t(key, p = {}){
+  let s = (I18N[LANG][key] ?? I18N.en[key] ?? key);
+  for (const k in p) s = s.replace(`{${k}}`, p[k]);
+  return s;
+}
+function regionName(code){
+  if (["CN","HK","MO","TW","LOCAL","XX"].includes(code)) return t(code);
+  try { return new Intl.DisplayNames([HTML_LANG[LANG]], {type:"region"}).of(code); } catch { return code; }
+}
+
+// ======================= 数据 =======================
+const MEMBERS = [
+  {id:"hyunsuk",  name:"Hyunsuk",  color:"#f06292"},
+  {id:"jihoon",   name:"Jihoon",   color:"#ff8a65"},
+  {id:"yoshi",    name:"Yoshi",    color:"#ffb300"},
+  {id:"junkyu",   name:"Junkyu",   color:"#8bc34a"},
+  {id:"jaehyuk",  name:"Jaehyuk",  color:"#26a69a"},
+  {id:"asahi",    name:"Asahi",    color:"#29b6f6"},
+  {id:"doyoung",  name:"Doyoung",  color:"#5c6bc0"},
+  {id:"haruto",   name:"Haruto",   color:"#7e57c2"},
+  {id:"jeongwoo", name:"Jeongwoo", color:"#ab47bc"},
+  {id:"junghwan", name:"Junghwan", color:"#ec407a"},
+  {id:"ot10",     name:"OT10",     color:"#3d8bfd"},
+];
+const MEMBER = Object.fromEntries(MEMBERS.map(m => [m.id, m]));
+const ROOMS = [
+  {id:"global"}, {id:"zh", name:"中文"}, {id:"ko", name:"한국어"}, {id:"ja", name:"日本語"}, {id:"en", name:"English"},
+];
+const roomName = id => id === "global" ? t("global") : ROOMS.find(r => r.id === id).name;
+const MODES = [
+  {id:"open", icon:"💬"}, {id:"duo", icon:"🤝"}, {id:"trio", icon:"👯"},
+];
+
+const state = {
+  bias: localStorage.getItem("tt_bias") || "",
+  mode: localStorage.getItem("tt_mode") || "open",
+  room: localStorage.getItem("tt_room") || "global",
+  stats: {open:{}, duo:0, trio:0, trioWaiting:0},
+  screen: null,
+  es: null, cid: null, pid: null, me: null,
+  status: "idle",          // open | waiting | chatting | ended | disconnected
+  members: [], items: [],
+};
+
+// ======================= 入场问答 =======================
+const realMembers = MEMBERS.filter(m => m.id !== "ot10").map(m => m.name);
+const QUESTIONS = [
+  () => ({title:"qMember", answer: pick(["Seungkwan","Dohoon","Jungkook","Mingyu","Hyunjin","Sunghoon","Chenle"]), wrong: pickN(realMembers, 3)}),
+  () => ({title:"qFandom", answer:"TME", wrong:["CARAT","ARMY","42"]}),
+  () => ({title:"qDebut", answer:"2020", wrong:["2018","2019","2022"], fmt:"year"}),
+];
+let currentQ = null;
+function pick(a){ return a[Math.floor(Math.random()*a.length)]; }
+function pickN(a,n){ return [...a].sort(() => Math.random()-.5).slice(0,n); }
+function newQuestion(){
+  const q = pick(QUESTIONS)();
+  q.opts = [q.answer, ...q.wrong].sort(() => Math.random()-.5);
+  currentQ = q; renderQuiz();
+}
+function renderQuiz(){
+  const q = currentQ;
+  $("#q-title").textContent = t(q.title);
+  const box = $("#q-opts"); box.innerHTML = "";
+  q.opts.forEach(o => {
+    const b = el("button", "opt", q.fmt ? t(q.fmt, {y:o}) : o);
+    b.onclick = () => {
+      if (o === q.answer){ localStorage.setItem("tt_pass","1"); show("home"); }
+      else { b.classList.add("wrong"); $("#q-hint").textContent = t("wrong"); setTimeout(newQuestion, 700); }
+    };
+    box.appendChild(b);
+  });
+}
+
+// ======================= 首页 =======================
+function renderHome(){
+  const chips = $("#bias-chips"); chips.innerHTML = "";
+  MEMBERS.forEach(m => {
+    const c = el("button", "chip" + (state.bias === m.id ? " on" : ""), m.name);
+    c.onclick = () => { state.bias = m.id; renderHome(); };
+    chips.appendChild(c);
+  });
+
+  const s = state.stats;
+  const openTotal = Object.values(s.open || {}).reduce((a,b) => a+b, 0);
+  const count = {open: t("online",{n:openTotal}), duo: t("waiting",{n:s.duo||0}), trio: t("online",{n:s.trio||0})};
+  const modes = $("#modes"); modes.innerHTML = "";
+  MODES.forEach(m => {
+    const b = el("button", "mode" + (state.mode === m.id ? " on" : ""));
+    b.append(el("div","ic",m.icon));
+    const tx = el("div","tx"); tx.append(el("b","",t(m.id+"T")), el("span","",t(m.id+"S"))); b.append(tx);
+    b.append(el("em","",count[m.id]));
+    b.onclick = () => { state.mode = m.id; renderHome(); };
+    modes.appendChild(b);
+  });
+
+  $("#room-pick").classList.toggle("hidden", state.mode !== "open");
+  const rooms = $("#rooms"); rooms.innerHTML = "";
+  ROOMS.forEach(r => {
+    const c = el("button", "chip" + (state.room === r.id ? " on" : ""), roomName(r.id));
+    c.onclick = () => { state.room = r.id; renderHome(); };
+    rooms.appendChild(c);
+  });
+  $("#start").disabled = !state.bias;
+}
+$("#start").onclick = () => {
+  localStorage.setItem("tt_bias", state.bias);
+  localStorage.setItem("tt_mode", state.mode);
+  localStorage.setItem("tt_room", state.room);
+  connect();
+};
+async function refreshStats(){
+  try { state.stats = await (await fetch("/api/stats")).json(); if (state.screen === "home") renderHome(); } catch {}
+}
+setInterval(() => state.screen === "home" && refreshStats(), 8000);
+
+// ======================= 聊天 =======================
+function connect(){
+  disconnect();
+  state.items = []; state.members = []; state.cid = null;
+  state.status = state.mode === "open" ? "open" : "waiting";
+  show("chat");
+  const q = new URLSearchParams({mode: state.mode, bias: state.bias});
+  if (state.mode === "open") q.set("room", state.room);
+  const es = new EventSource("/api/stream?" + q);
+  state.es = es;
+  const on = (name, fn) => es.addEventListener(name, e => { if (state.es === es) fn(JSON.parse(e.data)); });
+
+  on("auth", d => { state.cid = d.cid; });
+  on("hello", d => {
+    state.pid = d.pid; state.me = d.me;
+    if (state.mode === "open"){
+      state.items = d.history.length ? [{sys:"recent"}, ...d.history] : [{sys:"empty", empty:true}];
+    }
+    renderChat();
+  });
+  on("waiting", () => { state.status = "waiting"; state.members = [state.me]; renderChat(); });
+  on("matched", d => { state.status = "chatting"; state.members = d.members; state.items.push({sys:"matched"}); renderChat(); });
+  on("join", d => { state.status = "chatting"; state.members = d.members; state.items.push({sys:"joined", who:d.member}); renderChat(); });
+  on("leave", d => {
+    state.members = d.members; state.items.push({sys:"left", who:d.member});
+    if (d.members.length < 2) state.status = "waiting";
+    renderChat();
+  });
+  on("ended", () => { state.status = "ended"; state.items.push({sys:"ended"}); renderChat(); });
+  on("msg", m => {
+    state.items = state.items.filter(i => !i.empty);
+    state.items.push(m);
+    if (state.items.length > 300) state.items = state.items.slice(-300);
+    renderChat(m.pid === state.pid);
+  });
+  on("stats", d => { state.stats = d; renderHeader(); });
+  es.onerror = () => {
+    if (state.es !== es) return;
+    if (state.mode !== "open"){       // 私聊断线不要自动重连（否则会被重新匹配）
+      es.close(); state.status = "disconnected"; state.items.push({sys:"disconnected"}); renderChat();
+    }
+  };
+  renderChat();
+  setTimeout(() => $("#input").focus(), 50);
+}
+function disconnect(){ if (state.es){ state.es.close(); state.es = null; } }
+
+function who(p){ return `${MEMBER[p.bias]?.name || ""} · ${regionName(p.region)} ${p.ip}`; }
+
+function renderHeader(){
+  if (state.screen !== "chat") return;
+  const s = state.stats;
+  const sub = $("#c-sub"); sub.innerHTML = "";
+  if (state.mode === "open"){
+    $("#c-title").textContent = `${roomName(state.room)} · ${t("openChat")}`;
+    sub.append(el("span","dot"), t("online",{n: s.open?.[state.room] ?? 0}));
+  } else {
+    $("#c-title").textContent = t(state.mode + "T");
+    if (state.mode === "trio") sub.append(el("span","dot"), t("inRoom",{n: state.members.length || 1}));
+  }
+  if (state.me) sub.append(`${sub.childNodes.length ? "  ·  " : ""}${t("myIp",{who: regionName(state.me.region) + " " + state.me.ip})}`);
+
+  const tabs = $("#tabs"); tabs.innerHTML = "";
+  tabs.classList.toggle("hidden", state.mode !== "open");
+  if (state.mode === "open") ROOMS.forEach(r => {
+    const b = el("button", "tab" + (r.id === state.room ? " on" : ""), roomName(r.id));
+    b.append(el("span","",String(s.open?.[r.id] ?? 0)));
+    b.onclick = () => { if (r.id !== state.room){ state.room = r.id; localStorage.setItem("tt_room", r.id); connect(); } };
+    tabs.appendChild(b);
+  });
+
+  const mem = $("#members"); mem.innerHTML = "";
+  const showMembers = state.mode !== "open" && state.status === "chatting";
+  mem.classList.toggle("hidden", !showMembers);
+  if (showMembers) state.members.forEach(p => {
+    const d = el("div","member"); d.append(tagEl(p.bias), `${regionName(p.region)} ${p.ip}`);
+    mem.appendChild(d);
+  });
+  $("#next").classList.toggle("hidden", state.mode === "open" || state.status === "waiting");
+}
+
+function renderChat(forceBottom){
+  if (state.screen !== "chat") return;
+  renderHeader();
+  const list = $("#list");
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 120;
+  list.innerHTML = "";
+  if (state.status === "waiting" && !state.items.some(i => i.text)){
+    const w = el("div","wait"); w.append(el("div","spin"), t(state.mode === "trio" ? "searchingTrio" : "searching"));
+    list.appendChild(w);
+  } else {
+    state.items.forEach(i => list.appendChild(i.sys ? sysEl(i) : msgEl(i)));
+    if (state.status === "waiting") list.appendChild(el("div","sys",t("searchingTrio")));
+  }
+  if (state.status === "ended" || state.status === "disconnected"){
+    const b = el("button","again",t("again")); b.onclick = connect; list.appendChild(b);
+  }
+  if (nearBottom || forceBottom) list.scrollTop = list.scrollHeight;
+
+  const canSend = state.status === "open" || state.status === "chatting";
+  $("#input").disabled = !canSend;
+  $("#send").disabled = !canSend;
+  $("#input").placeholder = canSend ? t("ph") : t("phWait");
+}
+function sysEl(i){ return el("div","sys", t(i.sys, i.who ? {who: who(i.who)} : {})); }
+function tagEl(bias){ const m = MEMBER[bias] || MEMBER.ot10; const s = el("span","tag",m.name); s.style.background = m.color; return s; }
+function msgEl(m){
+  const box = el("div","msg" + (m.pid === state.pid ? " mine" : ""));
+  const meta = el("div","meta"); meta.append(tagEl(m.bias), `${regionName(m.region)} · ${m.ip}`);
+  const row = el("div","row"); row.append(el("div","bubble",m.text), el("span","time",fmtTime(m.ts)));
+  box.append(meta, row); return box;
+}
+function fmtTime(ts){ const d = new Date(ts); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
+
+async function send(){
+  const input = $("#input"); const text = input.value.trim();
+  if (!text || !state.cid) return;
+  $("#send").disabled = true;
+  try {
+    const r = await fetch("/api/send", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({cid: state.cid, text})});
+    if (r.status === 429) toast(t("slow"));
+    else if (!r.ok) toast(t("fail"));
+    else { input.value = ""; autoGrow(); }
+  } catch { toast(t("fail")); }
+  renderChat(); input.focus();
+}
+$("#send").onclick = send;
+$("#input").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); } });
+function autoGrow(){ const x = $("#input"); x.style.height = "auto"; x.style.height = Math.min(x.scrollHeight, 110) + "px"; }
+$("#input").addEventListener("input", autoGrow);
+$("#back").onclick = () => { disconnect(); show("home"); refreshStats(); };
+$("#next").onclick = connect;
+
+// ======================= 通用 =======================
+function $(s){ return document.querySelector(s); }
+function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function applyLang(){
+  document.documentElement.lang = HTML_LANG[LANG];
+  $("#lang").value = LANG;
+  document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
+  if (state.screen === "quiz" && currentQ) renderQuiz();
+  if (state.screen === "home") renderHome();
+  if (state.screen === "chat") renderChat();
+}
+$("#lang").onchange = e => { LANG = e.target.value; localStorage.setItem("tt_lang", LANG); applyLang(); };
+function show(id){
+  state.screen = id;
+  ["quiz","home","chat"].forEach(s => $("#"+s).classList.toggle("hidden", s !== id));
+  applyLang();
+}
+let tt; function toast(s){ const e = $("#toast"); e.textContent = s; e.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => e.classList.remove("show"), 1600); }
+
+if (localStorage.getItem("tt_pass")){ show("home"); refreshStats(); }
+else { newQuestion(); show("quiz"); }
+</script>
+</body>
+</html>

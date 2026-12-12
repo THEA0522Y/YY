@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: tme-talk
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python server.py
+    envVars:
+      - key: TRUST_PROXY
+        value: "1"
+      - key: PYTHON_VERSION
+        value: "3.12.7"
