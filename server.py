@@ -4,7 +4,8 @@
 模式（都是随机匹配，随时可以退出）：
   duo   1V1 随机匹配
   trio  最多 3 人的随机小房间（2 人即开聊，第 3 人随时可加入）
-另有「广场」留言墙：取一个 6 字以内的名字贴便签（文字 80 词以内，或手绘），大家可以点赞。
+另有「广场」留言墙：取一个 6 字以内的名字贴便签（文字 80 词以内，或手绘），大家可以点赞，
+便签贴出 24 小时后自动消失。
 
 运行： python3 server.py         然后打开 http://localhost:8000
 可选环境变量：
@@ -58,9 +59,12 @@ NOTE_CHARS_MAX = 400         # 再加一个字符上限，防止一长串没空�
 IMG_MAX = 150 * 1024         # 手绘图片最大 150KB
 NOTES_MAX = 500              # 最多保留最近 500 张便签
 NOTE_INTERVAL = 15.0         # 同一 IP 两次贴便签最短间隔（秒）
+NOTE_TTL = 24 * 3600         # 便签保留 24 小时
 POST_BODY_MAX = 260 * 1024
 SALT = os.environ.get("LIKE_SALT") or uuid.uuid4().hex   # 点赞只记 IP 的哈希，不保存 IP 本身
 notes = []                   # 最新的在前
+notes_ver = 0                # 便签有任何变化就 +1，网页没变化时不用重新下载
+ready = False                # 启动时读完数据库才允许贴便签/点赞
 last_note = {}               # ip -> timestamp
 _CJK = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
 WORD_RE = re.compile(f"[{_CJK}]|(?:(?![{_CJK}])\\w)+")
@@ -77,8 +81,9 @@ def ip_key(ip: str) -> str:
 
 def note_public(n, viewer):
     d = {k: n[k] for k in ("id", "name", "color", "region", "ts", "likes")}
+    d["exp"] = n["ts"] + NOTE_TTL * 1000
     if n.get("img"):
-        d["img"] = n["img"]
+        d["img"] = "/api/img/" + n["id"]        # 图片单独下载，浏览器会缓存
     else:
         d["text"] = n["text"]
     d["liked"] = viewer in n["likers"]
@@ -131,6 +136,16 @@ def add_loaded(raw_notes):
 
 
 def load_notes():
+    global SALT, redis_ok, ready
+    try:
+        _load_notes()
+    finally:
+        with lock:
+            purge_expired()
+            ready = True
+
+
+def _load_notes():
     global SALT, redis_ok
     if USE_REDIS:
         for attempt in range(6):
@@ -170,7 +185,10 @@ def save_notes(changed=(), removed=(), index=False):
     if USE_REDIS:
         if not redis_ok:
             return
-        cmds = [["SET", K_NOTE + n["id"], note_dump(n)] for n in changed]
+        now_ms = time.time() * 1000
+        cmds = [["SET", K_NOTE + n["id"], note_dump(n), "EX",
+                 str(max(1, int((n["ts"] + NOTE_TTL * 1000 - now_ms) / 1000)))]   # 到期后数据库自动删除
+                for n in changed]
         if removed:
             cmds.append(["DEL"] + [K_NOTE + x for x in removed])
         if index:
@@ -186,6 +204,21 @@ def save_notes(changed=(), removed=(), index=False):
         os.replace(tmp, DATA_FILE)
     except OSError:
         pass
+
+
+def bump():
+    global notes_ver
+    notes_ver += 1
+
+
+def purge_expired():
+    """在锁内调用：去掉超过 24 小时的便签。"""
+    cutoff = time.time() * 1000 - NOTE_TTL * 1000
+    gone = [n["id"] for n in notes if n["ts"] < cutoff]
+    if gone:
+        notes[:] = [n for n in notes if n["ts"] >= cutoff]
+        bump()
+        save_notes(removed=gone, index=True)
 
 
 def valid_png(data_url: str) -> bool:
@@ -391,8 +424,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.stream(parse_qs(url.query))
         if url.path == "/api/notes":
             viewer = ip_key(self.client_ip())
+            since = (parse_qs(url.query).get("v") or [""])[0]
             with lock:
-                return self.send_json(200, {"notes": [note_public(n, viewer) for n in notes]})
+                purge_expired()
+                now = int(time.time() * 1000)
+                if since == str(notes_ver):
+                    return self.send_json(200, {"same": True, "v": notes_ver, "now": now})
+                return self.send_json(200, {"notes": [note_public(n, viewer) for n in notes],
+                                            "v": notes_ver, "now": now})
+        if url.path.startswith("/api/img/"):
+            nid = url.path[len("/api/img/"):]
+            with lock:
+                n = next((x for x in notes if x["id"] == nid and x.get("img")), None)
+                img = n["img"] if n else None
+            if not img:
+                return self.send_json(404, {"error": "not found"})
+            body = base64.b64decode(img[len(PNG_PREFIX):])
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=86400, immutable")
+            self.end_headers()
+            return self.wfile.write(body)
+        if url.path == "/api/health":
+            with lock:
+                storage = "upstash" if USE_REDIS and redis_ok else ("memory" if USE_REDIS else "file")
+                return self.send_json(200, {"ok": True, "storage": storage, "ready": ready, "notes": len(notes)})
         self.send_json(404, {"error": "not found"})
 
     def read_json(self, limit):
@@ -417,6 +474,8 @@ class Handler(BaseHTTPRequestHandler):
         if path not in routes:
             return self.send_json(404, {"error": "not found"})
         fn, limit = routes[path]
+        if path != "/api/send" and not ready:
+            return self.send_json(503, {"error": "starting"})
         data = self.read_json(limit)
         if data is None:
             self.close_connection = True
@@ -455,12 +514,14 @@ class Handler(BaseHTTPRequestHandler):
             dropped = [x["id"] for x in notes[NOTES_MAX:]]
             del notes[NOTES_MAX:]
             save_notes(changed=[n], removed=dropped, index=True)
+            bump()
             out = note_public(n, ip_key(ip))
         self.send_json(200, {"note": out, "key": n["key"]})
 
     def post_like(self, data):
         viewer = ip_key(self.client_ip())
         with lock:
+            purge_expired()
             n = next((x for x in notes if x["id"] == data.get("id")), None)
             if not n:
                 return self.send_json(404, {"error": "not found"})
@@ -470,6 +531,7 @@ class Handler(BaseHTTPRequestHandler):
                 n["likers"].add(viewer)
             n["likes"] = len(n["likers"])
             save_notes(changed=[n])
+            bump()
             self.send_json(200, {"likes": n["likes"], "liked": viewer in n["likers"]})
 
     def post_delete(self, data):
@@ -479,6 +541,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(403, {"error": "forbidden"})
             notes.remove(n)
             save_notes(removed=[n["id"]], index=True)
+            bump()
         self.send_json(200, {"ok": True})
 
     # ---- 聊天 ----
@@ -545,6 +608,6 @@ class Server(ThreadingHTTPServer):
 
 
 if __name__ == "__main__":
-    load_notes()
+    threading.Thread(target=load_notes, daemon=True).start()   # 先让网站能打开，再在后台读便签
     print(f"TME TALK 已启动 → http://localhost:{PORT}  (Ctrl+C 停止)")
     Server(("0.0.0.0", PORT), Handler).serve_forever()

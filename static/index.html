@@ -130,6 +130,10 @@
   .sticky .foot{display:flex;align-items:center;gap:6px;margin-top:10px;font-size:12px;color:rgba(40,40,40,.55)}
   .sticky .foot .who{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .sticky .foot .who b{color:rgba(30,30,30,.85);font-weight:700}
+  .sticky .exp{display:inline-block;margin-bottom:8px;padding:2px 8px;border-radius:999px;font-size:11px;
+    background:rgba(255,255,255,.55);color:rgba(40,40,40,.6);font-variant-numeric:tabular-nums}
+  .sticky .exp.soon{color:#e5484d;background:#fff;font-weight:600}
+  .exp-hint{margin-top:8px;font-size:12px;color:var(--sub)}
   .like{display:flex;align-items:center;gap:3px;padding:3px 8px;border-radius:999px;background:rgba(255,255,255,.55);font-size:12px;color:#6b6b6b}
   .like.on{color:#e5484d;background:#fff}
   .like:active{transform:scale(.92)}
@@ -254,6 +258,7 @@
       <canvas id="ed-canvas" width="480" height="480" class="hidden"></canvas>
     </div>
     <div class="counter" id="ed-count"></div>
+    <div class="exp-hint" data-t="expireHint"></div>
     <div class="tools hidden" id="ed-tools"></div>
 
     <button class="primary" id="ed-post" data-t="post"></button>
@@ -289,12 +294,12 @@ const I18N = {
     matched:"已连上！打个招呼吧 👋", joined:"{who} 加入了", left:"{who} 离开了",
     ended:"对方离开了聊天", disconnected:"连接断开了", next:"换一个", again:"重新匹配",
     credit:"作者：来自中国的 TME · {name}",
-    viewList:"↕ 竖向", viewBoard:"↔ 展板", plaza:"TME 广场", plazaSub:"留言墙 · 贴一张便签，大家都能看到", plazaCount:"{n} 张便签", newNote:"＋ 贴便签",
+    viewList:"↕ 竖向", viewBoard:"↔ 展板", expireHint:"⏳ 贴出后 24 小时自动消失", left:"⏳ {t}", plaza:"TME 广场", plazaSub:"留言墙 · 便签 24 小时后自动消失", plazaCount:"{n} 张便签", newNote:"＋ 贴便签",
     myName:"我的名字", nameSub:"(6 个字以内，只有贴便签需要)", color:"便签颜色", write:"✏️ 打字", draw:"🎨 画画",
     notePh:"想对 TREASURE 或 TME 说点什么…", words:"{n}/80 词", post:"贴上去", pen:"画笔", eraser:"橡皮", clear:"清空",
     empty:"还没有便签，来贴第一张吧！", needName:"先取个名字吧", nameLong:"名字最多 6 个字", needBody:"写点什么或画点什么吧",
     tooLong:"超过 80 词啦", slowNote:"贴太快啦，等 15 秒再来～", posted:"贴好啦！", del:"删除这张便签？", imgBig:"画得太复杂啦，简单一点试试",
-    plazaNote:"便签会公开显示名字和地区（不显示 IP），不能评论，只能点赞。请不要贴个人信息。",
+    plazaNote:"便签 24 小时后自动消失，会公开显示名字和地区（不显示 IP），不能评论，只能点赞。请不要贴个人信息。",
     ph:"说点什么…", phWait:"等人进来就能聊天啦", send:"发送", slow:"发太快啦，歇一秒～", fail:"发送失败",
     CN:"中国大陆", HK:"香港", MO:"澳门", TW:"台湾", LOCAL:"本机", XX:"未知地区",
   },
@@ -312,12 +317,12 @@ const I18N = {
     matched:"已連上！打個招呼吧 👋", joined:"{who} 加入了", left:"{who} 離開了",
     ended:"對方離開了聊天", disconnected:"連線中斷了", next:"換一個", again:"重新配對",
     credit:"作者：來自中國的 TME · {name}",
-    viewList:"↕ 直向", viewBoard:"↔ 展板", plaza:"TME 廣場", plazaSub:"留言牆 · 貼一張便條，大家都看得到", plazaCount:"{n} 張便條", newNote:"＋ 貼便條",
+    viewList:"↕ 直向", viewBoard:"↔ 展板", expireHint:"⏳ 貼出後 24 小時自動消失", left:"⏳ {t}", plaza:"TME 廣場", plazaSub:"留言牆 · 便條 24 小時後自動消失", plazaCount:"{n} 張便條", newNote:"＋ 貼便條",
     myName:"我的名字", nameSub:"(6 個字以內，只有貼便條需要)", color:"便條顏色", write:"✏️ 打字", draw:"🎨 畫畫",
     notePh:"想對 TREASURE 或 TME 說點什麼…", words:"{n}/80 詞", post:"貼上去", pen:"畫筆", eraser:"橡皮擦", clear:"清空",
     empty:"還沒有便條，來貼第一張吧！", needName:"先取個名字吧", nameLong:"名字最多 6 個字", needBody:"寫點什麼或畫點什麼吧",
     tooLong:"超過 80 詞囉", slowNote:"貼太快了，等 15 秒再來～", posted:"貼好囉！", del:"刪除這張便條？", imgBig:"畫得太複雜了，簡單一點試試",
-    plazaNote:"便條會公開顯示名字和地區（不顯示 IP），不能留言，只能按讚。請不要公開個人資料。",
+    plazaNote:"便條 24 小時後自動消失，會公開顯示名字和地區（不顯示 IP），不能留言，只能按讚。請不要公開個人資料。",
     ph:"說點什麼…", phWait:"等人進來就能聊天囉", send:"傳送", slow:"太快了，休息一秒～", fail:"傳送失敗",
     CN:"中國大陸", HK:"香港", MO:"澳門", TW:"台灣", LOCAL:"本機", XX:"未知地區",
   },
@@ -335,12 +340,12 @@ const I18N = {
     matched:"Connected! Say hi 👋", joined:"{who} joined", left:"{who} left",
     ended:"Your partner left the chat", disconnected:"Disconnected", next:"Next", again:"Match again",
     credit:"Made by {name}, a TME from China",
-    viewList:"↕ Scroll", viewBoard:"↔ Board", plaza:"TME Plaza", plazaSub:"Message wall · post a sticky note for everyone", plazaCount:"{n} notes", newNote:"＋ New note",
+    viewList:"↕ Scroll", viewBoard:"↔ Board", expireHint:"⏳ Notes disappear 24 hours after posting", left:"⏳ {t}", plaza:"TME Plaza", plazaSub:"Message wall · notes vanish after 24 hours", plazaCount:"{n} notes", newNote:"＋ New note",
     myName:"My name", nameSub:"(up to 6 characters, only needed to post)", color:"Note color", write:"✏️ Write", draw:"🎨 Draw",
     notePh:"Say something to TREASURE or fellow TMEs…", words:"{n}/80 words", post:"Post it", pen:"Pen", eraser:"Eraser", clear:"Clear",
     empty:"No notes yet — post the first one!", needName:"Pick a name first", nameLong:"Name can be 6 characters max", needBody:"Write or draw something first",
     tooLong:"Over 80 words", slowNote:"Too fast — wait 15 seconds", posted:"Posted!", del:"Delete this note?", imgBig:"Drawing is too detailed — try a simpler one",
-    plazaNote:"Notes show your name and region (never your IP). No comments — likes only. Don't share personal info.",
+    plazaNote:"Notes vanish after 24 hours and show your name and region (never your IP). No comments — likes only. Don't share personal info.",
     ph:"Say something…", phWait:"You can chat once someone joins", send:"Send", slow:"Too fast — wait a second", fail:"Failed to send",
     CN:"Mainland China", HK:"Hong Kong", MO:"Macau", TW:"Taiwan", LOCAL:"Local", XX:"Unknown",
   },
@@ -358,12 +363,12 @@ const I18N = {
     matched:"つながりました！あいさつしよう 👋", joined:"{who} が参加しました", left:"{who} が退出しました",
     ended:"相手が退出しました", disconnected:"接続が切れました", next:"次へ", again:"もう一度マッチ",
     credit:"作者：中国の TME · {name}",
-    viewList:"↕ 縦", viewBoard:"↔ ボード", plaza:"TME 広場", plazaSub:"メッセージウォール・付箋を貼ってみんなとシェア", plazaCount:"付箋 {n} 枚", newNote:"＋ 付箋を貼る",
+    viewList:"↕ 縦", viewBoard:"↔ ボード", expireHint:"⏳ 貼ってから24時間で自動的に消えます", left:"⏳ {t}", plaza:"TME 広場", plazaSub:"メッセージウォール・付箋は24時間で消えます", plazaCount:"付箋 {n} 枚", newNote:"＋ 付箋を貼る",
     myName:"名前", nameSub:"(6文字まで・貼るときだけ必要)", color:"付箋の色", write:"✏️ 文字", draw:"🎨 お絵かき",
     notePh:"TREASURE や TME へのメッセージ…", words:"{n}/80 語", post:"貼る", pen:"ペン", eraser:"消しゴム", clear:"全部消す",
     empty:"まだ付箋がありません。最初の1枚をどうぞ！", needName:"先に名前を入れてね", nameLong:"名前は6文字まで", needBody:"何か書くか描いてね",
     tooLong:"80語を超えています", slowNote:"速すぎます。15秒待ってね", posted:"貼りました！", del:"この付箋を削除しますか？", imgBig:"絵が複雑すぎます。もう少しシンプルに",
-    plazaNote:"付箋には名前と地域が表示されます（IP は表示されません）。コメントはできず、いいねだけです。個人情報は書かないでください。",
+    plazaNote:"付箋は24時間で消えます。名前と地域が表示されます（IP は表示されません）。コメントはできず、いいねだけです。個人情報は書かないでください。",
     ph:"メッセージを入力…", phWait:"誰かが来たら話せます", send:"送信", slow:"速すぎます。少し待ってね", fail:"送信できませんでした",
     CN:"中国本土", HK:"香港", MO:"マカオ", TW:"台湾", LOCAL:"ローカル", XX:"不明",
   },
@@ -381,12 +386,12 @@ const I18N = {
     matched:"연결됐어요! 인사해 보세요 👋", joined:"{who} 님이 들어왔어요", left:"{who} 님이 나갔어요",
     ended:"상대방이 채팅을 나갔어요", disconnected:"연결이 끊겼어요", next:"다음", again:"다시 매칭",
     credit:"제작: 중국의 TME · {name}",
-    viewList:"↕ 세로", viewBoard:"↔ 보드", plaza:"TME 광장", plazaSub:"메시지 월 · 포스트잇을 붙여 모두와 나눠요", plazaCount:"포스트잇 {n}개", newNote:"＋ 포스트잇 붙이기",
+    viewList:"↕ 세로", viewBoard:"↔ 보드", expireHint:"⏳ 붙인 뒤 24시간이 지나면 사라져요", left:"⏳ {t}", plaza:"TME 광장", plazaSub:"메시지 월 · 포스트잇은 24시간 후 사라져요", plazaCount:"포스트잇 {n}개", newNote:"＋ 포스트잇 붙이기",
     myName:"내 이름", nameSub:"(6자 이내, 붙일 때만 필요)", color:"포스트잇 색", write:"✏️ 글쓰기", draw:"🎨 그림",
     notePh:"TREASURE나 TME에게 하고 싶은 말…", words:"{n}/80 단어", post:"붙이기", pen:"펜", eraser:"지우개", clear:"전체 지우기",
     empty:"아직 포스트잇이 없어요. 첫 번째로 붙여 보세요!", needName:"이름을 먼저 정해 주세요", nameLong:"이름은 6자까지예요", needBody:"글을 쓰거나 그림을 그려 주세요",
     tooLong:"80단어를 넘었어요", slowNote:"너무 빨라요, 15초 후에 다시", posted:"붙였어요!", del:"이 포스트잇을 삭제할까요?", imgBig:"그림이 너무 복잡해요, 조금 더 간단하게",
-    plazaNote:"포스트잇에는 이름과 지역이 표시돼요 (IP는 표시 안 됨). 댓글은 없고 좋아요만 가능해요. 개인정보는 올리지 마세요.",
+    plazaNote:"포스트잇은 24시간 후 사라지며, 이름과 지역이 표시돼요 (IP는 표시 안 됨). 댓글은 없고 좋아요만 가능해요. 개인정보는 올리지 마세요.",
     ph:"메시지 입력…", phWait:"누군가 들어오면 대화할 수 있어요", send:"전송", slow:"너무 빨라요, 잠깐만요", fail:"전송 실패",
     CN:"중국 본토", HK:"홍콩", MO:"마카오", TW:"대만", LOCAL:"로컬", XX:"알 수 없음",
   },
@@ -631,13 +636,16 @@ const PEN_COLORS = ["#2b2b2b","#3d8bfd","#e5484d","#f59e0b","#10b981","#a855f7"]
 const CJK = "\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff";
 const WORD_RE = new RegExp(`[${CJK}]|(?:(?![${CJK}])[\\p{L}\\p{N}_])+`, "gu");
 function countWords(s){ return (s.match(WORD_RE) || []).length; }
-const plaza = {notes: [], sig: "", timer: null,
+const plaza = {notes: [], sig: "", timer: null, v: "", skew: 0,
   keys: JSON.parse(localStorage.getItem("tt_keys") || "{}"),
   ed: {color: localStorage.getItem("tt_color") || "yellow", kind: "text", pen: PEN_COLORS[0], eraser: false, drawn: false}};
 
 async function loadNotes(){
   try {
-    const d = await (await fetch("/api/notes")).json();
+    const d = await (await fetch("/api/notes?v=" + plaza.v)).json();
+    plaza.skew = d.now - Date.now();          // 用服务器时间算倒计时，手机时间不准也没关系
+    if (d.same) return;
+    plaza.v = d.v;
     const sig = JSON.stringify(d.notes.map(n => [n.id, n.likes, n.liked]));
     if (sig !== plaza.sig){ plaza.sig = sig; plaza.notes = d.notes; renderWall(); }
   } catch {}
@@ -662,6 +670,7 @@ function fmtDate(ts){
 function noteEl(n){
   const box = el("div", "sticky c-" + (NOTE_COLORS.includes(n.color) ? n.color : "yellow"));
   box.style.transform = `rotate(${tilt(n.id)}deg)`;
+  const ex = el("div","exp"); ex.dataset.exp = n.exp; box.appendChild(ex); fillLeft(ex);
   if (n.img){ const img = new Image(); img.src = n.img; img.alt = ""; img.loading = "lazy"; box.appendChild(img); }
   else box.appendChild(el("div","body",n.text));
   const foot = el("div","foot");
@@ -674,10 +683,32 @@ function noteEl(n){
   }
   return box;
 }
+// ---- 倒计时 ----
+function fmtLeft(ms){
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  return `${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}`;
+}
+function fillLeft(e){
+  const left = Number(e.dataset.exp) - (Date.now() + plaza.skew);
+  e.textContent = t("left", {t: fmtLeft(left)});
+  e.classList.toggle("soon", left < 3600 * 1000);
+  return left;
+}
+setInterval(() => {
+  if (state.screen !== "plaza") return;
+  let expired = false;
+  document.querySelectorAll("#wall .exp").forEach(e => { if (fillLeft(e) <= 0) expired = true; });
+  if (expired){
+    const now = Date.now() + plaza.skew;
+    plaza.notes = plaza.notes.filter(n => n.exp > now); plaza.sig = ""; renderWall();
+  }
+}, 1000);
+
 async function toggleLike(n){
   try {
     const r = await fetch("/api/like", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id: n.id})});
-    if (!r.ok) return loadNotes();
+    if (!r.ok){ plaza.v = ""; return loadNotes(); }
     const d = await r.json(); n.likes = d.likes; n.liked = d.liked;
     plaza.sig = ""; renderWall();
   } catch { toast(t("fail")); }
