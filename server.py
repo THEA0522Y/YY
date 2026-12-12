@@ -99,7 +99,7 @@ class Client:
         self.q = queue.Queue(maxsize=500)
 
     def public(self):
-        return {"pid": self.pid, "bias": self.bias, "ip": self.mask, "region": self.region}
+        return {"pid": self.pid, "bias": self.bias, "region": self.region}   # 不再把 IP 发给任何人
 
     def send(self, event, data):
         try:

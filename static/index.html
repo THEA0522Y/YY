@@ -161,7 +161,7 @@ const I18N = {
     duoT:"1V1 随机聊", duoS:"随机和一位 TME 一对一",
     trioT:"三人小房间", trioS:"随机和最多 2 位 TME 一起聊",
     online:"{n} 人在线", waiting:"{n} 人在等", inRoom:"{n}/3 人", start:"开始聊天",
-    note:"粉丝自制的非官方页面，与 YG Entertainment 及 TREASURE 无关。\n聊天时会显示每个人的地区和 IP 前两段（如 121.134），用来区分发言者。请友好聊天，不要发布个人信息。",
+    note:"粉丝自制的非官方页面，与 YG Entertainment 及 TREASURE 无关。\n聊天时会显示每个人所在的地区（如 Mainland China），不会显示 IP。请友好聊天，不要发布个人信息。",
     myIp:"我：{who}",
     searching:"正在寻找 TME…", searchingTrio:"正在等其他 TME 加入…",
     matched:"已连上！打个招呼吧 👋", joined:"{who} 加入了", left:"{who} 离开了",
@@ -178,7 +178,7 @@ const I18N = {
     duoT:"1V1 隨機聊", duoS:"隨機和一位 TME 一對一",
     trioT:"三人小房間", trioS:"隨機和最多 2 位 TME 一起聊",
     online:"{n} 人在線", waiting:"{n} 人在等", inRoom:"{n}/3 人", start:"開始聊天",
-    note:"粉絲自製的非官方頁面，與 YG Entertainment 及 TREASURE 無關。\n聊天時會顯示每個人的地區和 IP 前兩段（如 121.134），用來區分發言者。請友善聊天，不要公開個人資料。",
+    note:"粉絲自製的非官方頁面，與 YG Entertainment 及 TREASURE 無關。\n聊天時會顯示每個人所在的地區（如 Hong Kong），不會顯示 IP。請友善聊天，不要公開個人資料。",
     myIp:"我：{who}",
     searching:"正在尋找 TME…", searchingTrio:"正在等其他 TME 加入…",
     matched:"已連上！打個招呼吧 👋", joined:"{who} 加入了", left:"{who} 離開了",
@@ -195,7 +195,7 @@ const I18N = {
     duoT:"Random 1:1", duoS:"Match with one random TME",
     trioT:"Room of three", trioS:"Chat with up to 2 random TMEs",
     online:"{n} online", waiting:"{n} waiting", inRoom:"{n}/3", start:"Start chatting",
-    note:"Unofficial fan-made page, not affiliated with YG Entertainment or TREASURE.\nEach person's region and the first half of their IP (e.g. 121.134) are shown to tell people apart. Be kind and don't share personal info.",
+    note:"Unofficial fan-made page, not affiliated with YG Entertainment or TREASURE.\nOnly each person's region is shown (e.g. South Korea) — never their IP. Be kind and don't share personal info.",
     myIp:"Me: {who}",
     searching:"Looking for a TME…", searchingTrio:"Waiting for other TMEs to join…",
     matched:"Connected! Say hi 👋", joined:"{who} joined", left:"{who} left",
@@ -212,7 +212,7 @@ const I18N = {
     duoT:"ランダム 1対1", duoS:"ランダムな TME と1対1",
     trioT:"3人ルーム", trioS:"最大2人の TME とランダムで",
     online:"{n}人オンライン", waiting:"{n}人待機中", inRoom:"{n}/3人", start:"チャットを始める",
-    note:"ファンが作った非公式ページです。YG Entertainment および TREASURE とは関係ありません。\n発言者を区別するため、地域と IP の前半（例：121.134）が表示されます。個人情報は書き込まないでください。",
+    note:"ファンが作った非公式ページです。YG Entertainment および TREASURE とは関係ありません。\n表示されるのは地域（例：Japan）だけで、IP は表示されません。個人情報は書き込まないでください。",
     myIp:"自分：{who}",
     searching:"TME を探しています…", searchingTrio:"ほかの TME の参加を待っています…",
     matched:"つながりました！あいさつしよう 👋", joined:"{who} が参加しました", left:"{who} が退出しました",
@@ -229,7 +229,7 @@ const I18N = {
     duoT:"랜덤 1:1", duoS:"랜덤 TME 한 명과 1:1",
     trioT:"3인 채팅방", trioS:"랜덤 TME 최대 2명과 함께",
     online:"{n}명 접속 중", waiting:"{n}명 대기 중", inRoom:"{n}/3명", start:"채팅 시작",
-    note:"팬이 만든 비공식 페이지로, YG Entertainment 및 TREASURE와 관련이 없습니다.\n발언자 구분을 위해 지역과 IP 앞자리(예: 121.134)가 표시됩니다. 개인정보는 올리지 마세요.",
+    note:"팬이 만든 비공식 페이지로, YG Entertainment 및 TREASURE와 관련이 없습니다.\n지역(예: South Korea)만 표시되며 IP는 표시되지 않아요. 개인정보는 올리지 마세요.",
     myIp:"나: {who}",
     searching:"TME를 찾는 중…", searchingTrio:"다른 TME를 기다리는 중…",
     matched:"연결됐어요! 인사해 보세요 👋", joined:"{who} 님이 들어왔어요", left:"{who} 님이 나갔어요",
@@ -400,20 +400,20 @@ function connect(){
 }
 function disconnect(){ if (state.es){ state.es.close(); state.es = null; } }
 
-function who(p){ return `${MEMBER[p.bias]?.name || ""} · ${regionName(p.region)} ${p.ip}`; }
+function who(p){ return `${MEMBER[p.bias]?.name || ""} · ${regionName(p.region)}`; }
 
 function renderHeader(){
   if (state.screen !== "chat") return;
   const sub = $("#c-sub"); sub.innerHTML = "";
   $("#c-title").textContent = t(state.mode + "T");
   if (state.mode === "trio") sub.append(el("span","dot"), t("inRoom",{n: state.members.length || 1}));
-  if (state.me) sub.append(`${sub.childNodes.length ? "  ·  " : ""}${t("myIp",{who: regionName(state.me.region) + " " + state.me.ip})}`);
+  if (state.me) sub.append(`${sub.childNodes.length ? "  ·  " : ""}${t("myIp",{who: regionName(state.me.region)})}`);
 
   const mem = $("#members"); mem.innerHTML = "";
   const showMembers = state.status === "chatting";
   mem.classList.toggle("hidden", !showMembers);
   if (showMembers) state.members.forEach(p => {
-    const d = el("div","member"); d.append(tagEl(p.bias), `${regionName(p.region)} ${p.ip}`);
+    const d = el("div","member"); d.append(tagEl(p.bias), regionName(p.region));
     mem.appendChild(d);
   });
   $("#next").classList.toggle("hidden", state.status === "waiting");
@@ -446,7 +446,7 @@ function sysEl(i){ return el("div","sys", t(i.sys, i.who ? {who: who(i.who)} : {
 function tagEl(bias){ const m = MEMBER[bias] || MEMBER.ot10; const s = el("span","tag",m.name); s.style.background = m.color; return s; }
 function msgEl(m){
   const box = el("div","msg" + (m.pid === state.pid ? " mine" : ""));
-  const meta = el("div","meta"); meta.append(tagEl(m.bias), `${regionName(m.region)} · ${m.ip}`);
+  const meta = el("div","meta"); meta.append(tagEl(m.bias), regionName(m.region));
   const row = el("div","row"); row.append(el("div","bubble",m.text), el("span","time",fmtTime(m.ts)));
   box.append(meta, row); return box;
 }
