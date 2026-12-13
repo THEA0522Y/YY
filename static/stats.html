@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>TME TALK 数据</title>
+<style>
+:root{--blue:#3d8bfd;--deep:#1f5fd0;--ink:#18202c;--sub:#6b7686;--line:#e6ebf2;--bg:#f4f7fb;--pink:#ff6fa1}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans","Noto Sans CJK SC",sans-serif}
+header{background:var(--blue);color:#fff;padding:28px max(5vw,16px) 30px}
+.w{max-width:960px;margin:0 auto}
+h1{margin:0;font-size:22px}
+header p{margin:4px 0 0;color:#e3eeff;font-size:14px}
+.peak{margin-top:22px;display:flex;flex-wrap:wrap;gap:8px 28px;align-items:flex-end}
+.peak strong{font-size:clamp(56px,12vw,88px);line-height:1;font-weight:800}
+.peak span{font-size:15px;color:#eaf2ff}
+main{padding:20px max(5vw,16px) 40px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+.c{background:#fff;border-radius:16px;padding:16px;box-shadow:0 4px 16px rgba(30,60,110,.06)}
+.c b{display:block;font-size:30px;line-height:1.1}
+.c span{font-size:13px;color:var(--sub)}
+.c.live b{color:var(--blue)}
+h2{font-size:17px;margin:30px 0 10px}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.tabs button{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:#fff;font:inherit;font-size:14px;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:#fff}
+.tabs button:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.bars{background:#fff;border-radius:16px;padding:14px 16px;display:grid;gap:6px}
+.r{display:grid;grid-template-columns:62px minmax(0,1fr) 56px;gap:10px;align-items:center;font-size:14px}
+.r .d{color:var(--sub)}
+.t{height:16px;background:var(--line);border-radius:5px;overflow:hidden}
+.f{height:100%;background:var(--blue);border-radius:5px}
+.r.today .f{background:var(--pink)}
+.r b{text-align:right;font-weight:600}
+.empty{color:var(--sub);font-size:14px;padding:8px 0}
+.foot{margin-top:18px;font-size:13px;color:var(--sub)}
+</style>
+</head>
+<body>
+<header><div class="w">
+  <h1>TME TALK 后台数据</h1>
+  <p>按 UTC+8（北京 / 新加坡时间）每天 0 点切换 · 每 30 秒自动刷新</p>
+  <div class="peak"><strong id="pk">–</strong><span id="pkAt">历史最高同时在线（聊天）</span></div>
+</div></header>
+<main><div class="w">
+  <div class="grid">
+    <div class="c live"><b id="now">–</b><span>此刻在线聊天</span></div>
+    <div class="c"><b id="tPeak">–</b><span id="tPeakAt">今天最高同时在线</span></div>
+    <div class="c"><b id="tUv">–</b><span>今天来过的人</span></div>
+    <div class="c"><b id="tVisits">–</b><span>今天打开网站次数</span></div>
+    <div class="c"><b id="tChats">–</b><span>今天配对成功的聊天</span></div>
+    <div class="c"><b id="tMsgs">–</b><span>今天发出的消息</span></div>
+    <div class="c"><b id="tNotes">–</b><span>今天贴的便签</span></div>
+  </div>
+
+  <h2>最近 30 天</h2>
+  <div class="tabs" id="tabs">
+    <button type="button" data-k="uv" aria-pressed="true">来过的人</button>
+    <button type="button" data-k="peak" aria-pressed="false">最高同时在线</button>
+    <button type="button" data-k="chats" aria-pressed="false">聊天场数</button>
+    <button type="button" data-k="messages" aria-pressed="false">消息数</button>
+    <button type="button" data-k="notes" aria-pressed="false">便签数</button>
+  </div>
+  <div class="bars" id="bars"><div class="empty">加载中…</div></div>
+  <p class="foot">只统计数量，不保存任何人的 IP 或聊天内容。「来过的人」按设备网络去重，同一个人换网络可能算两次，是估算值。统计从 2026 年 12 月 13 日开始。</p>
+</div></main>
+<script>
+{
+  const $ = id => document.getElementById(id);
+  let data = null, key = "uv";
+  const hm = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2,"0") + ":" + String(d.getMinutes()).padStart(2,"0"); };
+  const full = ms => { const d = new Date(ms); return `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日 ${hm(ms)}`; };
+  const num = n => (n || 0).toLocaleString("zh-CN");
+  function draw(){
+    if (!data) return;
+    const days = [...data.days].reverse();
+    const max = Math.max(1, ...days.map(d => d[key] || 0));
+    const first = days.findIndex(d => d.visits || d.uv || d.peak);
+    const shown = first < 0 ? [] : days.slice(first);
+    if (!shown.length){ $("bars").innerHTML = '<div class="empty">还没有数据</div>'; return; }
+    $("bars").replaceChildren(...shown.reverse().map((d, i) => {
+      const r = document.createElement("div"); r.className = "r" + (i === 0 ? " today" : "");
+      const dl = document.createElement("span"); dl.className = "d"; dl.textContent = i === 0 ? "今天" : d.date.slice(5).replace("-", "/");
+      const t = document.createElement("div"); t.className = "t";
+      const f = document.createElement("div"); f.className = "f"; f.style.width = ((d[key] || 0) / max * 100) + "%"; t.append(f);
+      const v = document.createElement("b"); v.textContent = num(d[key]);
+      r.append(dl, t, v); return r;
+    }));
+  }
+  async function load(){
+    try {
+      data = await (await fetch("/api/analytics", {cache: "no-store"})).json();
+    } catch { return; }
+    const p = data.allTimePeak || {}, t = data.days[0] || {};
+    $("pk").textContent = num(p.n);
+    $("pkAt").textContent = "历史最高同时在线（聊天）" + (p.at ? " · " + full(p.at) : "");
+    $("now").textContent = num(data.online);
+    $("tPeak").textContent = num(t.peak);
+    $("tPeakAt").textContent = "今天最高同时在线" + (t.peakAt ? " · " + hm(t.peakAt) : "");
+    $("tUv").textContent = num(t.uv);
+    $("tVisits").textContent = num(t.visits);
+    $("tChats").textContent = num(t.chats);
+    $("tMsgs").textContent = num(t.messages);
+    $("tNotes").textContent = num(t.notes);
+    draw();
+  }
+  $("tabs").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    key = b.dataset.k;
+    $("tabs").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", x === b));
+    draw();
+  });
+  load(); setInterval(load, 30000);
+}
+</script>
+</body>
+</html>

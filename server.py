@@ -133,6 +133,138 @@ def redis_writer():
                 time.sleep(2 * (attempt + 1))
 
 
+# ---- 后台统计：只记数字，不存 IP、不存聊天内容 ----
+TZ_OFFSET = 8 * 3600                 # 按 UTC+8（北京 / 新加坡时间）切分每一天
+K_DAY, K_UV, K_PEAK = "tme:d:", "tme:uv:", "tme:peak"
+DAY_FIELDS = ("visits", "peak", "peakAt", "chats", "messages", "notes")
+an = {"day": None, "d": {}, "seen": set(), "peak": {"n": 0, "at": 0}, "dirty": False, "hist": {}}
+an_cache = {"t": 0, "data": None}
+
+
+def day_of(ts=None):
+    return time.strftime("%Y-%m-%d", time.gmtime((ts or time.time()) + TZ_OFFSET))
+
+
+def an_flush_cmds(day, d):
+    key = K_DAY + day
+    cmds = [["HSET", key] + [x for f in DAY_FIELDS for x in (f, str(d.get(f, 0)))],
+            ["EXPIRE", key, str(400 * 86400)],
+            ["SET", K_PEAK, json.dumps(an["peak"])]]
+    return cmds
+
+
+def an_today():
+    """在锁内调用：拿到今天的计数（过了零点自动换新的一天）。"""
+    day = day_of()
+    if an["day"] != day:
+        if an["day"]:
+            an["hist"][an["day"]] = dict(an["d"], uv=len(an["seen"]))
+            if USE_REDIS and redis_ok:
+                redis_jobs.put(an_flush_cmds(an["day"], an["d"]))
+        an["day"], an["d"], an["seen"] = day, {f: 0 for f in DAY_FIELDS}, set()
+    return an["d"]
+
+
+def an_add(field, n=1):
+    """在锁内调用。"""
+    an_today()[field] += n
+    an["dirty"] = True
+
+
+def an_visit(ip):
+    """在锁内调用：今天来过的人数。只保存打乱过的编号（每天换一次），无法反推出 IP。"""
+    d = an_today()
+    d["visits"] += 1
+    an["dirty"] = True
+    h = hashlib.sha256(f"{SALT}|{an['day']}|{ip}".encode()).hexdigest()[:16]
+    if h not in an["seen"]:
+        an["seen"].add(h)
+        if USE_REDIS and redis_ok:
+            redis_jobs.put([["PFADD", K_UV + an["day"], h], ["EXPIRE", K_UV + an["day"], str(400 * 86400)]])
+
+
+def an_peak(n):
+    """在锁内调用：记录同时在线的最高值。"""
+    d = an_today()
+    now = int(time.time() * 1000)
+    if n > d["peak"]:
+        d["peak"], d["peakAt"] = n, now
+        an["dirty"] = True
+    if n > an["peak"]["n"]:
+        an["peak"] = {"n": n, "at": now}
+        an["dirty"] = True
+
+
+def an_load():
+    """启动时把今天已有的统计和历史高峰读回来（和启动后新记的数字合并）。"""
+    day = day_of()
+    try:
+        got, peak = redis_pipeline([["HGETALL", K_DAY + day], ["GET", K_PEAK]])
+    except Exception as e:
+        print("读取统计失败：", e, flush=True)
+        return
+    old = dict(zip(got[0::2], got[1::2])) if got else {}
+    with lock:
+        d = an_today()
+        for f in ("visits", "chats", "messages", "notes"):
+            d[f] += int(old.get(f, 0) or 0)
+        if int(old.get("peak", 0) or 0) > d["peak"]:
+            d["peak"], d["peakAt"] = int(old["peak"]), int(old.get("peakAt", 0) or 0)
+        if peak:
+            p = json.loads(peak)
+            if p.get("n", 0) > an["peak"]["n"]:
+                an["peak"] = {"n": int(p["n"]), "at": int(p.get("at", 0))}
+        an["dirty"] = True
+
+
+def an_flusher():
+    """后台线程：每 30 秒把统计写进数据库一次（重启 / 重新部署都不会丢）。"""
+    while True:
+        time.sleep(30)
+        with lock:
+            an_today()
+            if not (an["dirty"] and USE_REDIS and redis_ok):
+                continue
+            an["dirty"] = False
+            cmds = an_flush_cmds(an["day"], an["d"])
+        redis_jobs.put(cmds)
+
+
+def an_report(days=30):
+    """统计页用的数据：历史最高 + 最近 30 天每天的数字。"""
+    now = time.time()
+    if an_cache["data"] and now - an_cache["t"] < 20:
+        return an_cache["data"]
+    dates = [day_of(now - i * 86400) for i in range(days)]
+    rows = {}
+    if USE_REDIS and redis_ok:
+        try:
+            cmds = []
+            for day in dates:
+                cmds += [["HGETALL", K_DAY + day], ["PFCOUNT", K_UV + day]]
+            res = redis_pipeline(cmds)
+            for i, day in enumerate(dates):
+                h, uv = res[2 * i], res[2 * i + 1]
+                if h or uv:
+                    r = dict(zip(h[0::2], h[1::2])) if h else {}
+                    rows[day] = {f: int(r.get(f, 0) or 0) for f in DAY_FIELDS}
+                    rows[day]["uv"] = int(uv or 0)
+        except Exception as e:
+            print("读取统计失败：", e, flush=True)
+    with lock:
+        for day, r in an["hist"].items():
+            rows.setdefault(day, r)
+        d = dict(an_today())
+        uv = max(len(an["seen"]), rows.get(an["day"], {}).get("uv", 0))
+        rows[an["day"]] = dict(d, uv=uv)
+        peak = dict(an["peak"])
+        online = sum(1 for c in clients.values() if not c.gone and c.streams > 0)
+    out = {"tz": "UTC+8", "now": int(now * 1000), "online": online, "allTimePeak": peak,
+           "days": [dict(rows[day], date=day) if day in rows else {"date": day} for day in dates]}
+    an_cache.update(t=now, data=out)
+    return out
+
+
 def note_dump(n):
     return json.dumps(dict(n, likers=sorted(n["likers"])), ensure_ascii=False)
 
@@ -173,6 +305,7 @@ def _load_notes():
                     add_loaded(loaded)
                 redis_ok = True
                 threading.Thread(target=redis_writer, daemon=True).start()
+                an_load()
                 print(f"已连接 Upstash，读取到 {len(notes)} 张便签", flush=True)
                 return
             except Exception as e:
@@ -360,6 +493,7 @@ def join(c: Client):
             for x in pair:
                 x.room, x.peers = rid, pair
             send_all(pair, "matched", {"members": [x.public() for x in pair]})
+            an_add("chats")
         else:
             duo_waiting.append(c)
             c.send("waiting", {})
@@ -384,6 +518,8 @@ def join(c: Client):
         c.room, c.peers = rid, target
         others = list(target)
         target.add(c)
+        if len(others) == 1:
+            an_add("chats")          # 房间里凑齐 2 人，算开了一场聊天
         if others:
             c.send("matched", {"members": [x.public() for x in target]})
             send_all(others, "join", {"member": c.public(), "members": [x.public() for x in target]})
@@ -417,6 +553,7 @@ def reaper():
         time.sleep(2)
         now = time.time()
         with lock:
+            an_peak(sum(1 for c in clients.values() if not c.gone and c.streams > 0))
             changed = False
             for c in list(clients.values()):
                 if c.gone or (c.streams > 0 and not c.soft):
@@ -518,7 +655,13 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
         if url.path in ("/", "/index.html"):
+            with lock:
+                an_visit(self.client_ip())
             return self.send_static("index.html", "text/html; charset=utf-8")
+        if url.path in ("/stats", "/stats.html"):
+            return self.send_static("stats.html", "text/html; charset=utf-8")
+        if url.path == "/api/analytics":
+            return self.send_json(200, an_report())
         if url.path == "/api/stats":
             with lock:
                 return self.send_json(200, stats())
@@ -625,6 +768,7 @@ class Handler(BaseHTTPRequestHandler):
                  "text": text, "img": img, "region": region, "ts": int(now * 1000),
                  "likes": 0, "likers": set()}
             notes.insert(0, n)
+            an_add("notes")
             dropped = [x["id"] for x in notes[NOTES_MAX:]]
             del notes[NOTES_MAX:]
             save_notes(changed=[n], removed=dropped, index=True)
@@ -696,6 +840,7 @@ class Handler(BaseHTTPRequestHandler):
             mark_seen(c)
             msg = dict(c.public(), id=mid or uuid.uuid4().hex[:12], text=text, ts=int(now * 1000))
             send_all(targets, "msg", msg)
+            an_add("messages")
         self.send_json(200, {"ok": True})
 
     def new_client(self, mode, bias):
@@ -840,6 +985,7 @@ class Server(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     threading.Thread(target=reaper, daemon=True).start()
+    threading.Thread(target=an_flusher, daemon=True).start()
     threading.Thread(target=load_notes, daemon=True).start()   # 先让网站能打开，再在后台读便签
     print(f"TME TALK 已启动 → http://localhost:{PORT}  (Ctrl+C 停止)")
     Server(("0.0.0.0", PORT), Handler).serve_forever()
