@@ -584,6 +584,31 @@ function handle(name, d, seq){
   if (seq){ if (seq <= state.lastSeq) return; state.lastSeq = seq; }
   online();
   try { HANDLERS[name]?.(d); } catch (err) { console.error(err); }
+  if (seq) saveSession();
+}
+// 把正在进行的聊天记在手机里：手机切后台时系统可能把网页整个重新加载，回来时照样接回原来的聊天
+const SAVE_KEY = "tt_chat", SAVE_MAX = 140000;
+function saveSession(){
+  try {
+    if (state.screen === "chat" && state.cid && ["waiting","chatting"].includes(state.status))
+      localStorage.setItem(SAVE_KEY, JSON.stringify({t: Date.now(), cid: state.cid, lastSeq: state.lastSeq, mode: state.mode,
+        bias: state.bias, pid: state.pid, me: state.me, members: state.members, status: state.status, items: state.items.slice(-150)}));
+    else localStorage.removeItem(SAVE_KEY);
+  } catch {}
+}
+function loadSession(){
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
+    if (d && d.cid && Date.now() - d.t < SAVE_MAX) return d;
+    localStorage.removeItem(SAVE_KEY);
+  } catch {}
+  return null;
+}
+function resumeSession(d){
+  Object.assign(state, {cid: d.cid, lastSeq: d.lastSeq, mode: d.mode, bias: d.bias, pid: d.pid, me: d.me,
+    members: d.members || [], status: d.status, items: d.items || [], transport: "sse", sseFails: 0, offlineSince: 0});
+  show("chat"); renderChat(true);
+  openStream();
 }
 
 // 方式一：长连接（最快）
@@ -665,6 +690,7 @@ function stopTransport(){
 function gaveUp(){
   stopTransport();
   state.reconnecting = false; state.retry = 0;
+  try { localStorage.removeItem(SAVE_KEY); } catch {}
   if (state.status === "disconnected" || state.status === "ended") return renderChat();
   state.status = "disconnected"; state.items.push({sys:"disconnected"}); renderChat();
 }
@@ -682,7 +708,7 @@ function reconnectNow(){
 }
 let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden){ hiddenAt = Date.now(); return; }
+  if (document.hidden){ hiddenAt = Date.now(); saveSession(); return; }
   if (Date.now() - hiddenAt > 1500 || state.reconnecting) reconnectNow();
 });
 window.addEventListener("pageshow", e => { if (e.persisted) reconnectNow(); });
@@ -696,12 +722,18 @@ setInterval(() => {
     if (state.sseFails >= (state.cid ? 3 : 2)) startPolling(); else scheduleReconnect();
   }
 }, 5000);
-function disconnect(){
+function disconnect(soft){
   stopTransport();
   state.reconnecting = false; state.retry = 0;
-  if (state.cid) navigator.sendBeacon?.("/api/leave", new Blob([JSON.stringify({cid: state.cid})], {type: "text/plain"}));
+  if (soft) saveSession(); else try { localStorage.removeItem(SAVE_KEY); } catch {}
+  if (state.cid) navigator.sendBeacon?.("/api/leave", new Blob([JSON.stringify(soft ? {cid: state.cid, soft: 1} : {cid: state.cid})], {type: "text/plain"}));
 }
-window.addEventListener("pagehide", () => { if (state.screen === "chat") disconnect(); });
+// 只有在页面「正看着」的时候被关掉 / 跳走，才算真的离开。
+// 切到后台（先变成不可见）时不算离开：iPhone、微信里切后台也会触发这个事件，以前就是这里把人踢掉的
+window.addEventListener("pagehide", e => {
+  if (state.screen !== "chat" || e.persisted || document.visibilityState === "hidden") return;
+  disconnect(true);   // 关掉或刷新：告诉服务器「可能马上回来」，15 秒没回来才算离开
+});
 // Render 免费版没人发请求会休眠，聊天时每 4 分钟碰一下服务器
 setInterval(() => { if (state.screen === "chat" && !document.hidden) refreshStats(); }, 240000);
 
@@ -1090,7 +1122,9 @@ function show(id){
 }
 let tt; function toast(s){ const e = $("#toast"); e.textContent = s; e.classList.add("show"); clearTimeout(tt); tt = setTimeout(() => e.classList.remove("show"), 1600); }
 
-if (localStorage.getItem("tt_pass")){ show("home"); refreshStats(); }
+const savedChat = localStorage.getItem("tt_pass") && loadSession();
+if (savedChat) resumeSession(savedChat);
+else if (localStorage.getItem("tt_pass")){ show("home"); refreshStats(); }
 else { newQuestion(); show("quiz"); }
 </script>
 </body>

@@ -48,6 +48,7 @@ MIN_INTERVAL = 1.0         # 同一 IP 两条消息最短间隔（秒）
 TRIO_MAX = 3
 GRACE_DUO = 150            # 1V1 聊天中掉线，座位保留 2.5 分钟（切去回个微信、梯子换节点都能接回来）
 GRACE_TRIO = 90            # 三人房聊天中掉线保留 1.5 分钟（房间里其他人还能继续聊，不用让空位占太久）
+SOFT_GRACE = 15            # 页面关掉 / 刷新后，等 15 秒看会不会回来
 WAIT_GRACE = 20            # 还没开始聊（在等匹配）的人，掉线 20 秒就移出队列，免得别人被配给不在线的人
 AWAY_AFTER = 8             # 断线超过几秒才告诉对方「TA 网络不稳」（一两秒的抖动不打扰对方）
 
@@ -305,6 +306,7 @@ class Client:
         self.gone = False
         self.mids = collections.deque(maxlen=60)   # 最近发过的消息编号，重试时不重复发
         self.polling = False
+        self.soft = 0                          # 页面被关掉 / 刷新的时间：15 秒内回来就接上，不回来就放座位
 
     def public(self):
         return {"pid": self.pid, "bias": self.bias, "region": self.region}   # 不再把 IP 发给任何人
@@ -417,10 +419,12 @@ def reaper():
         with lock:
             changed = False
             for c in list(clients.values()):
-                if c.gone or c.streams > 0:
+                if c.gone or (c.streams > 0 and not c.soft):
                     continue
-                idle = now - c.last_seen
+                idle = now - (c.soft or c.last_seen)
                 limit = (GRACE_DUO if c.mode == "duo" else GRACE_TRIO) if in_conversation(c) else WAIT_GRACE
+                if c.soft:
+                    limit = SOFT_GRACE
                 if idle > limit:
                     counters["seat_timeout"] += 1
                     c.gone = True
@@ -659,7 +663,11 @@ class Handler(BaseHTTPRequestHandler):
         """点返回 / 换一个 / 关掉页面时主动离开，对方马上就能知道。"""
         with lock:
             c = clients.get(str(data.get("cid", "")))
-        if c:
+        if c and data.get("soft"):
+            # 页面被关掉或刷新：可能马上就回来（刷新、手机系统重新加载），先不结束，15 秒没回来再放座位
+            with lock:
+                c.soft = time.time()
+        elif c:
             finalize(c)
         self.send_json(200, {"ok": True})
 
@@ -726,6 +734,7 @@ class Handler(BaseHTTPRequestHandler):
                 c.polling = True
                 counters["switched_to_poll"] += 1
             c.streams += 1
+            c.soft = 0
             mark_seen(c)
         try:
             with lock:
@@ -767,6 +776,8 @@ class Handler(BaseHTTPRequestHandler):
                 c = clients.get(resume)
                 if c and (c.gone or c.mode != mode):
                     c = None
+                if c:
+                    c.soft = 0
             with lock:
                 counters["resume_ok" if c else "resume_expired"] += 1
             if not c:   # 座位已经没了（断线太久 / 服务器重启过）
